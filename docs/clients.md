@@ -6,6 +6,9 @@ The server offers the tools listed in the [README](../README.md): `video_info`,
 and `server_status`. Replace `https://mediascribe.example.com` below with your own address
 (or `http://127.0.0.1:8000` locally) and `<token>` with the token.
 
+For other agent harnesses (the ones `ollama launch` starts, and Unsloth Studio) see
+[harnesses.md](harnesses.md).
+
 ## Claude Code
 
 HTTP (the Docker setup):

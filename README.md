@@ -85,7 +85,9 @@ claude mcp add mediascribe -- uv run --directory /path/to/mediascribe-mcp --extr
 
 Over stdio, local audio/video files can be transcribed from the folders listed in
 `MEDIASCRIBE_MEDIA_DIRS`. `mediascribe doctor` prints the server status as JSON.
-More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md).
+More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md). Other agent
+harnesses — everything `ollama launch` can start (Codex, OpenCode, Cline, Qwen Code, Hermes,
+VS Code and more) plus Unsloth Studio — are covered in [docs/harnesses.md](docs/harnesses.md).
 
 ## Tools
 
@@ -133,7 +135,7 @@ Clients without Skills support get the same instructions as MCP prompts
 ## Documentation
 
 [Configuration](docs/configuration.md) -
-[Clients](docs/clients.md) -
+[Clients](docs/clients.md) - [Other harnesses](docs/harnesses.md) -
 [Skills](docs/skills.md) -
 [Security](docs/security.md) -
 [Troubleshooting](docs/troubleshooting.md) -
