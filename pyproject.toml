@@ -1,0 +1,54 @@
+[project]
+name = "yt-transcript-mcp"
+version = "0.1.0"
+description = "MCP server that fetches and transcribes YouTube video transcripts."
+readme = "README.md"
+authors = [{ name = "RedPulse" }]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = [
+    "fastmcp>=4.2.7,<5",
+    "fastmcp-tasks>=4.2.7,<5",
+    "yt-dlp",
+    "pydantic-settings>=2",
+    "jinja2>=3.1",
+    "httpx>=0.27",
+    "platformdirs>=4",
+    "uvicorn",
+    "anyio",
+]
+
+[project.optional-dependencies]
+mlx = ["mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+faster = ["faster-whisper>=1.1.0"]
+
+[project.urls]
+Homepage = "https://redpulse.tech"
+
+[project.scripts]
+yt-transcript-mcp = "yt_transcript_mcp.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "pyyaml", "ruff", "mypy", "pip-audit"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = ["live: hits real YouTube"]
+addopts = "-m 'not live'"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
