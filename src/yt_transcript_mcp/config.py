@@ -45,11 +45,13 @@ class _MapSource(EnvSettingsSource):
         super().__init__(settings_cls)
 
     def _load_env_vars(self) -> Mapping[str, str | None]:
-        return {k.lower(): v for k, v in self._map.items()}
+        return {k.lower(): v for k, v in self._map.items() if v != ""}
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, frozen=True, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX, frozen=True, extra="ignore", env_ignore_empty=True
+    )
 
     transport: Literal["stdio", "http"] = "stdio"
     host: str = "127.0.0.1"
@@ -213,7 +215,12 @@ def load_settings(
     try:
         settings = Settings()
     except ValidationError as e:
-        raise ConfigError(f"Invalid configuration: {e}") from e
+        # Only loc + msg: pydantic's input_value could contain credentials.
+        details = "; ".join(
+            f"{ENV_PREFIX}{'.'.join(str(p) for p in err['loc']).upper()}: {err['msg']}"
+            for err in e.errors(include_input=False, include_url=False)
+        )
+        raise ConfigError(f"Invalid configuration: {details}") from None
     finally:
         _ENV_MAP.reset(reset)
 

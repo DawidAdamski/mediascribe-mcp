@@ -203,3 +203,16 @@ def test_user_facing_error_codes() -> None:
     e = UserFacingError("boom")
     assert e.code == "error"
     assert str(e) == "boom"
+
+
+def test_error_message_does_not_leak_input() -> None:
+    with pytest.raises(ConfigError) as ei:
+        load_settings({"YTMCP_WHISPER_REMOTE_URL": "ht!tp://user:s3cretpass@"})
+    assert "s3cretpass" not in str(ei.value)
+    assert "WHISPER_REMOTE_URL" in str(ei.value)
+
+
+def test_empty_env_values_count_as_unset() -> None:
+    s = load_settings({"YTMCP_NOTES_DIR": "", "YTMCP_PORT": ""})
+    assert s.notes_dir is None
+    assert s.port == 8000
