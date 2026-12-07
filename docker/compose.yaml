@@ -18,6 +18,8 @@ services:
     pids_limit: 256
     environment:
       YTMCP_AUTH_TOKEN_FILE: /run/secrets/auth_token
+      # Optional override (the conformance suite raises it; the default is 300/min).
+      YTMCP_RATE_LIMIT_PER_MIN: ${YTMCP_RATE_LIMIT_PER_MIN:-300}
       # Notes (optional): uncomment here and in volumes. The host directory must be
       # owned by UID 10001 or be group-writable.
       # YTMCP_NOTES_DIR: /data/notes

@@ -13,3 +13,5 @@ build/
 docker/secrets/*
 !docker/secrets/.gitkeep
 docker/notes/
+conformance/results/
+conformance/scan-results/

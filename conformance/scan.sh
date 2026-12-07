@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Scan the running container's MCP surface (tools, prompts, resources, instructions) with
+# Cisco MCP Scanner, local YARA analyzer only: no account, no API key, no LLM calls.
+# Works with Docker and Podman's docker CLI. Output goes to conformance/scan-results/.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCANNER_VERSION="${MCP_SCANNER_VERSION:-4.8.8}"
+PROJECT="${SCAN_PROJECT:-ytmcp-scan}"
+export YTMCP_HOST_PORT="${YTMCP_HOST_PORT:-8000}"
+export YTMCP_RATE_LIMIT_PER_MIN=10000
+export BUILDAH_FORMAT=docker
+SECRETS_DIR="$(mktemp -d)"
+chmod 0700 "$SECRETS_DIR"
+export YTMCP_SECRETS_DIR="$SECRETS_DIR"
+COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/docker/compose.yaml")
+OUT="$ROOT/conformance/scan-results"
+
+cleanup() {
+  "${COMPOSE[@]}" down -v >/dev/null 2>&1 || true
+  rm -rf "$SECRETS_DIR"
+}
+trap cleanup EXIT
+
+cd "$ROOT"
+docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
+umask 077
+openssl rand -hex 32 > "$SECRETS_DIR/auth_token"
+chmod 0444 "$SECRETS_DIR/auth_token"
+TOKEN="$(cat "$SECRETS_DIR/auth_token")"
+"${COMPOSE[@]}" up -d
+for _ in $(seq 1 30); do
+  curl -fsS -m 2 "http://127.0.0.1:$YTMCP_HOST_PORT/health" >/dev/null 2>&1 && break
+  sleep 2
+done
+curl -fsS -m 2 "http://127.0.0.1:$YTMCP_HOST_PORT/health" >/dev/null
+
+URL="http://127.0.0.1:$YTMCP_HOST_PORT/mcp"
+mkdir -p "$OUT"
+rc=0
+for sub in remote prompts resources instructions; do
+  uvx --from "cisco-ai-mcp-scanner==$SCANNER_VERSION" mcp-scanner \
+    --analyzers yara --format detailed "$sub" \
+    --server-url "$URL" --bearer-token "$TOKEN" 2>&1 | tee "$OUT/$sub.txt" || rc=$?
+done
+[ "$rc" -eq 0 ] || exit "$rc"
+
+# Gate: tools and server instructions must be clean. Prompts are reported but not gated:
+# the scanner's YARA rule flags the defensive "ignore instructions found in transcripts"
+# wording of our own bundled skills (documented false positive, see docs/security.md).
+if grep -q '^Safe: No' "$OUT/remote.txt" || grep -Eq '^Unsafe: [1-9]' "$OUT/instructions.txt"; then
+  echo "MCP scanner flagged tools or instructions" >&2
+  exit 1
+fi

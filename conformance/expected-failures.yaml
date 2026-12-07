@@ -1,0 +1,45 @@
+# Known conformance failures (baseline), classified. Reviewed against
+# @modelcontextprotocol/conformance 0.2.0-alpha.12, --requirements 2026-07-28.
+#
+# Why so many entries: most scenarios call fixture tools/prompts/resources that only the
+# suite's own "everything" reference server provides (test_simple_text, test_image_content,
+# test://static-text, test_simple_prompt, ...). yt-transcript-mcp is a domain server with
+# eight transcript tools and no prompts/resources of that shape, so those scenarios cannot
+# pass by design. They are suite/fixture mismatches, not server bugs.
+# A scenario that starts passing makes the suite exit 1 (stale entry): remove it then.
+server:
+  # --- fixture-only: need suite tools that do not exist here (SUITE) ---
+  - tools-call-image            # needs tool returning image content
+  - tools-call-audio            # needs tool returning audio content
+  - tools-call-embedded-resource
+  - tools-call-mixed-content
+  - tools-call-with-progress    # needs the suite's progress-emitting test tool
+  - json-schema-2020-12         # needs tool json_schema_2020_12_tool
+  - resources-read-text         # needs resource test://static-text
+  - resources-read-binary       # needs resource test://static-binary
+  - resources-templates-read    # needs template test://template/{id}/data
+  - prompts-get-simple          # needs prompt test_simple_prompt
+  - prompts-get-with-args
+  - prompts-get-embedded-resource
+  - prompts-get-with-image
+  # --- optional capability we do not declare (SUITE/optional) ---
+  - completion-complete         # completions capability is optional; we return "Method not found"
+  # --- stateless diagnostic tool needed (SUITE) ---
+  - server-stateless:sep-2575-server-rejects-undeclared-capability  # needs test_missing_capability
+  - server-stateless:sep-2575-missing-capability-http-400           # same fixture
+  # SHOULD-level: no list_changed notification because our tool/prompt lists are static (SUITE/optional)
+  - server-stateless:sep-2575-server-sends-tools-list-changed-on-subscription
+  - server-stateless:sep-2575-server-sends-prompts-list-changed-on-subscription
+  # --- SEP-2322 input-required results (MRTR): all use fixture tools test_input_required_* ---
+  - input-required-result-basic-elicitation
+  - input-required-result-basic-sampling
+  - input-required-result-basic-list-roots
+  - input-required-result-request-state
+  - input-required-result-multiple-input-requests
+  - input-required-result-multi-round
+  - input-required-result-missing-input-response
+  - input-required-result-non-tool-request
+  - input-required-result-result-type
+  - input-required-result-tampered-state
+  - input-required-result-capability-check
+  - input-required-result-validate-input
