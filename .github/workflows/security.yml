@@ -32,8 +32,8 @@ jobs:
           persist-credentials: false
       - name: Build image
         run: docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
-      - name: Cache vulnerability database
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore vulnerability database cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/trivy
           key: trivy-db-${{ github.run_id }}
@@ -50,6 +50,7 @@ jobs:
           ignore-unfixed: "true"
           exit-code: "1"
       - name: Secrets baked into the image
+        if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: yt-transcript-mcp:local
@@ -57,8 +58,16 @@ jobs:
           skip-setup-trivy: "true"
           cache-dir: .cache/trivy
           scanners: secret
+          trivy-config: trivy-secret.yaml
           exit-code: "1"
+      - name: Save vulnerability database cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/trivy
+          key: trivy-db-${{ github.run_id }}
       - name: SBOM (CycloneDX)
+        if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: yt-transcript-mcp:local
@@ -68,9 +77,11 @@ jobs:
           format: cyclonedx
           output: sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: sbom-cyclonedx
           path: sbom.cdx.json
+          if-no-files-found: error
 
   mcp-scan:
     # Cisco MCP Scanner, local YARA analyzer: needs no account and no API key.

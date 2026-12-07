@@ -27,7 +27,12 @@ without an account or API key:
   so it is not used.
 - **Dependencies and image:** `pip-audit` (in `ci.yml`), Trivy on the built image
   (HIGH/CRITICAL, fixed only, database cached), a Trivy secret scan of the image
-  and one CycloneDX SBOM as an artifact; gitleaks scans the whole git history with
+  and one CycloneDX SBOM as an artifact. The image secret scan skips exactly one path,
+  `**/site-packages/yt_dlp/extractor` (`trivy-secret.yaml`): yt-dlp's extractors embed
+  public upstream constants (site API keys, JWT-shaped client tokens) that Trivy's rules
+  match; they are not ours and not private. The rest of the image, including the rest of
+  yt-dlp, is still scanned. The base image gets `apt-get upgrade` at build time so
+  fixed Debian CVEs are not carried by a lagging digest pin; gitleaks scans the whole git history with
   its default rules.
 
 ## Known limitations
