@@ -20,7 +20,11 @@ from .templating import make_environment
 _MAX_NAME_BYTES = 255
 _MAX_DUPLICATES = 100
 _CONTROL = re.compile(r"[\x00-\x1f\x7f  ]+")
-_DATAVIEW_FENCE = re.compile(r"^([ \t]*(?:`{3,}|~{3,})[ \t]*)dataview(?:js)?\b", re.I | re.M)
+_DATAVIEW_FENCE = re.compile(
+    r"^((?:[ \t]*(?:>|[-*+]|\d+[.)]))*[ \t]*(?:`{3,}|~{3,})[ \t]*)dataview(?:js)?\b",
+    re.I | re.M,
+)
+_MD_SPECIAL = re.compile(r"([\[\]()!])")
 
 
 @dataclass
@@ -37,6 +41,7 @@ def neutralize(text: str, *, strict: bool) -> str:
     non-strict (summary): only dataview(js) blocks and inline queries are defused.
     """
     if strict:
+        text = text.replace("\\", "\\\\")
         return text.replace("`", "\\`").replace("<%", "<\\%").replace("~~~", "\\~\\~\\~")
     text = _DATAVIEW_FENCE.sub(lambda m: m.group(1) + "text", text)
     return text.replace("`$=", "`\\$=").replace("<%", "<\\%")
@@ -46,6 +51,11 @@ def _scalar(value: str | None) -> str | None:
     if value is None:
         return None
     return _CONTROL.sub(" ", value).replace("<%", "<\\%").strip()
+
+
+def _md_inline(text: str) -> str:
+    """Escape a one-line scalar for use in Markdown body text and link labels."""
+    return _MD_SPECIAL.sub(r"\\\1", neutralize(text, strict=True))
 
 
 def load_template(path: Path | None) -> jinja2.Template:
@@ -87,7 +97,9 @@ def render_note(
         {
             "url": t.url,
             "title": _scalar(t.title) or t.video_id,
+            "title_md": _md_inline(_scalar(t.title) or t.video_id),
             "channel": _scalar(t.channel),
+            "channel_md": _md_inline(_scalar(t.channel) or ""),
             "published": t.published,
             "duration": fmt_ts(t.duration_s) if t.duration_s is not None else None,
             "language": t.language,
@@ -101,9 +113,10 @@ def render_note(
     try:
         content = template.render(
             title=clean_title,
+            title_md=_md_inline(clean_title),
             videos=videos,
             created=today.isoformat(),
-            tags=[_scalar(tag) or "" for tag in tags],
+            tags=[c for c in (_scalar(tag) for tag in tags) if c],
             summary=neutralize(summary, strict=False),
             include_transcript=include_transcript,
             transcripts=texts if include_transcript else [],
@@ -124,6 +137,7 @@ def _fit(stem: str, suffix: str, ext: str) -> str:
     """Trim stem so that stem + suffix + ext fits in 255 bytes."""
     budget = _MAX_NAME_BYTES - len((suffix + ext).encode())
     stem = stem.encode()[:budget].decode("utf-8", errors="ignore")
+    stem = stem.rstrip(" .")
     return stem + suffix + ext
 
 
@@ -146,7 +160,11 @@ def write_note(note: Note, notes_dir: Path) -> Path:
             continue
         except OSError:
             raise PathNotAllowedError("note could not be written to the notes folder") from None
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(note.content)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(note.content)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise UserFacingError("note could not be written to the notes folder") from None
         return target
     raise UserFacingError("too many notes with the same name")

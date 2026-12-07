@@ -12,10 +12,10 @@ created: {{ created | yaml_str }}
 tags: [{% for t in tags %}{{ t | yaml_str }}{% if not loop.last %}, {% endif %}{% endfor %}]
 ---
 
-# {{ title }}
+# {{ title_md }}
 
 {% for v in videos -%}
-- [{{ v.title }}]({{ v.url }}){% if v.channel %} - {{ v.channel }}{% endif %}
+- [{{ v.title_md }}]({{ v.url }}){% if v.channel %} - {{ v.channel_md }}{% endif %}
 
 {% endfor -%}
 ## Summary
@@ -23,7 +23,7 @@ tags: [{% for t in tags %}{{ t | yaml_str }}{% if not loop.last %}, {% endif %}{
 {{ summary }}
 {% if include_transcript %}
 {% for text in transcripts -%}
-## Transcript{% if videos | length > 1 %}: {{ videos[loop.index0].title }}{% endif %}
+## Transcript{% if videos | length > 1 %}: {{ videos[loop.index0].title_md }}{% endif %}
 
 {{ text }}
 

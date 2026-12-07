@@ -155,3 +155,30 @@ def test_without_transcript_returns_uris():
 
 def test_timestamps_flag():
     assert "[0:01] hello" in render(timestamps=True).content
+
+
+def test_backslash_before_backtick_is_defused():
+    c = render([tr(text="\\`$=dv.x()\\`")]).content
+    body = c.split("## Transcript")[1]
+    assert "\\\\\\`" in body  # backslash escaped, then backtick escaped
+
+
+def test_title_and_channel_neutralized_in_body():
+    t = tr(title="`$=dv.x()` [a](http://e) ![[embed]]")
+    t.channel = "`$=1`"
+    c = render([t]).content
+    body = c.split("---\n", 2)[2]
+    assert "`" not in body.replace("\\`", "")
+    for bad in ("[a](", "![[", "[[embed"):
+        assert bad not in body
+    assert frontmatter(c)["title"] == t.title
+
+
+def test_dataview_in_blockquote_and_list():
+    s = "> ```dataviewjs\n> x\n> ```\n- ```dataview\n  y\n1. ~~~DataviewJS\n"
+    c = render(summary=s).content
+    assert "dataview" not in c.lower()
+
+
+def test_empty_tags_dropped():
+    assert frontmatter(render(tags=["", " ", "a"]).content)["tags"] == ["a"]
