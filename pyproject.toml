@@ -21,7 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 mlx = ["mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'"]
-faster = ["faster-whisper>=1.1.0"]
+# av<19: PyAV 19 dropped the `metadata_errors` argument that faster-whisper 1.2.1
+# passes to av.open(), which breaks every local transcription.
+faster = ["faster-whisper>=1.1.0", "av>=12,<19"]
 
 [project.urls]
 Homepage = "https://redpulse.tech"

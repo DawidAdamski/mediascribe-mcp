@@ -44,6 +44,21 @@ has `faster`) or set `MEDIASCRIBE_WHISPER_REMOTE_URL`. An explicit
 `MEDIASCRIBE_WHISPER_BACKEND=mlx` or `faster` without the package stops the server at
 start-up. Remember that Docker on a Mac uses the CPU.
 
+## GPU not visible in the container
+
+The CUDA image needs the NVIDIA Container Toolkit on the host.
+
+- Fedora/RHEL: the package is not in the distribution repositories. Add NVIDIA's
+  repository first:
+  `curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo`,
+  then `sudo dnf install nvidia-container-toolkit`.
+- Podman: generate the CDI spec (`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`)
+  and start the container with `--device nvidia.com/gpu=all`.
+- SELinux in enforcing mode blocks `/dev/nvidia*` ("Permission denied"). Add
+  `--security-opt=label=disable` (or `security_opt: ["label=disable"]` in compose).
+  This turns off SELinux labelling for that one container only.
+- Check: `podman run --rm --device nvidia.com/gpu=all --security-opt=label=disable docker.io/library/busybox ls /dev/nvidia0`.
+
 ## Transcripts are cut off (pagination)
 
 Long transcripts come in pages. When `has_more` is true, call again with

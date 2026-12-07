@@ -1,5 +1,10 @@
 # CUDA overlay (needs the NVIDIA Container Toolkit):
 #   docker compose -f docker/compose.yaml -f docker/compose.cuda.yaml up -d --build
+# Podman (rootless) uses CDI instead of `deploy`: generate the spec once with
+#   sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+# and run with `--device nvidia.com/gpu=all`. On SELinux hosts (Fedora, RHEL) the
+# container also needs `--security-opt=label=disable` to open /dev/nvidia*; see
+# docs/troubleshooting.md ("GPU not visible in the container").
 services:
   mediascribe:
     image: mediascribe-mcp:local-cuda
