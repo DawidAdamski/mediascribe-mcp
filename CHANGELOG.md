@@ -17,6 +17,8 @@
   prompt; other values are refused with a clear error.
 - Bundled skills: the untrusted-transcript guidance is reworded (same meaning) so
   the MCP scanner's prompt-injection rule no longer matches it.
+- CI: the MCP scan gates prompts and resources too (all must be scanned and safe,
+  none skipped; `text/markdown` and `application/json` resources included).
 
 ## [0.1.0]
 

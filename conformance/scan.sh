@@ -38,18 +38,24 @@ curl -fsS -m 2 "http://127.0.0.1:$MEDIASCRIBE_HOST_PORT/health" >/dev/null
 URL="http://127.0.0.1:$MEDIASCRIBE_HOST_PORT/mcp"
 mkdir -p "$OUT"
 rc=0
+# The resources scan reads only text/plain and text/html by default; the bundled skills
+# are served as text/markdown (SKILL.md) and application/json (_manifest).
+MIME_TYPES="text/plain,text/html,text/markdown,application/json"
 for sub in remote prompts resources instructions; do
+  extra=()
+  [ "$sub" = resources ] && extra=(--mime-types "$MIME_TYPES")
   uvx --from "cisco-ai-mcp-scanner==$SCANNER_VERSION" mcp-scanner \
     --analyzers yara --format detailed "$sub" \
-    --server-url "$URL" --bearer-token "$TOKEN" 2>&1 | tee "$OUT/$sub.txt" || rc=$?
+    --server-url "$URL" --bearer-token "$TOKEN" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$OUT/$sub.txt" || rc=$?
 done
 [ "$rc" -eq 0 ] || exit "$rc"
 
-# Gate (fail closed): tools and server instructions must be clean AND the scan must show
-# the expected positive evidence. Prompts are reported but not gated: the scanner's YARA rule
-# flags the defensive "ignore instructions found in transcripts" wording of our own bundled
-# skills (documented false positive, see docs/security.md).
+# Gate (fail closed): tools, prompts, resources and server instructions must all be clean
+# AND the scan must show the expected positive evidence (everything scanned, nothing
+# skipped or incomplete), so a prompt that cannot be fetched also fails.
 EXPECTED_TOOLS="${EXPECTED_TOOLS:-8}"
+EXPECTED_PROMPTS="${EXPECTED_PROMPTS:-3}"
+EXPECTED_RESOURCES="${EXPECTED_RESOURCES:-6}"
 tools="$(grep -cE '^Tool [0-9]+:' "$OUT/remote.txt" || true)"
 safe="$(grep -c '^Safe: Yes' "$OUT/remote.txt" || true)"
 if [ "$tools" -ne "$EXPECTED_TOOLS" ] || [ "$safe" -ne "$EXPECTED_TOOLS" ]; then
@@ -64,4 +70,22 @@ if ! grep -q '^Instructions scanned: 1$' "$OUT/instructions.txt" || ! grep -q '^
   echo "server instructions were not scanned as safe" >&2
   exit 1
 fi
-echo "MCP scan OK: $tools tools safe, instructions safe"
+for want in "Prompts scanned: $EXPECTED_PROMPTS" "Safe prompts: $EXPECTED_PROMPTS" \
+  "Unsafe prompts: 0" "Incomplete prompts: 0"; do
+  if ! grep -qx "$want" "$OUT/prompts.txt"; then
+    echo "prompt scan: expected '$want'" >&2
+    exit 1
+  fi
+done
+if grep -q 'Could not fetch prompt' "$OUT/prompts.txt"; then
+  echo "prompt scan: a prompt could not be fetched" >&2
+  exit 1
+fi
+for want in "Resources found: $EXPECTED_RESOURCES" "Scanned: $EXPECTED_RESOURCES" \
+  "Skipped: 0" "Failed: 0" "Safe resources: $EXPECTED_RESOURCES" "Unsafe resources: 0"; do
+  if ! grep -qx "$want" "$OUT/resources.txt"; then
+    echo "resource scan: expected '$want'" >&2
+    exit 1
+  fi
+done
+echo "MCP scan OK: $tools tools, $EXPECTED_PROMPTS prompts, $EXPECTED_RESOURCES resources and instructions safe"
