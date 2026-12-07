@@ -28,7 +28,7 @@ def mlx_repo(model: str) -> str:
 def _run_mlx(req: dict[str, Any], language: str | None) -> dict[str, Any]:
     import mlx_whisper
 
-    res = mlx_whisper.transcribe(
+    res = mlx_whisper.transcribe(  # type: ignore[attr-defined,unused-ignore]
         req["audio"],
         path_or_hf_repo=mlx_repo(req["model"]),
         language=language,
