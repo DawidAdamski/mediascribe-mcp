@@ -1,6 +1,7 @@
 """Whisper transcription backends and backend selection."""
 
 import importlib.util
+from typing import Literal
 
 from ..config import Settings
 from ..errors import ConfigError
@@ -10,7 +11,8 @@ from .remote import RemoteBackend
 
 __all__ = ["WhisperBackend", "WhisperResult", "select_backend"]
 
-_PACKAGES = {"mlx": "mlx_whisper", "faster": "faster_whisper"}
+Engine = Literal["mlx", "faster"]
+_PACKAGES: dict[Engine, str] = {"mlx": "mlx_whisper", "faster": "faster_whisper"}
 
 
 def _importable(name: str) -> bool:
@@ -20,10 +22,9 @@ def _importable(name: str) -> bool:
         return False
 
 
-def _local(settings: Settings, engine: str) -> LocalBackend:
-    assert engine in ("mlx", "faster")
+def _local(settings: Settings, engine: Engine) -> LocalBackend:
     return LocalBackend(
-        engine,  # type: ignore[arg-type]
+        engine,
         settings.whisper_model,
         settings.whisper_device,
         settings.resolved_whisper_compute,
@@ -46,7 +47,7 @@ def select_backend(settings: Settings) -> WhisperBackend | None:
     choice = settings.whisper_backend
     if choice == "off":
         return None
-    if choice in _PACKAGES:
+    if choice == "mlx" or choice == "faster":
         if not _importable(_PACKAGES[choice]):
             raise ConfigError(
                 f"YTMCP_WHISPER_BACKEND={choice} requires the '{choice}' extra "

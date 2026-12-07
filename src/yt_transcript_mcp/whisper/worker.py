@@ -64,6 +64,16 @@ def _run_faster(req: dict[str, Any], language: str | None) -> dict[str, Any]:
     }
 
 
+TEST_HOOK_ENV = "YTMCP_WHISPER_WORKER_TEST_HOOK"
+
+
+def _run_fake(req: dict[str, Any], language: str | None) -> dict[str, Any]:
+    """Test-only engine (enabled by TEST_HOOK_ENV=1): writes noise to fd 1, then a result."""
+    os.write(1, b"NOISE-FROM-C-LIBRARY {not json}\n")
+    print("noise from print")
+    return {"segments": [{"start": 0.5, "text": "ok"}], "language": "pl", "source": "fake/x"}
+
+
 def transcribe(req: dict[str, Any]) -> dict[str, Any]:
     lang = req.get("lang", "")
     language = None if lang in ("", "auto") else lang
@@ -71,6 +81,8 @@ def transcribe(req: dict[str, Any]) -> dict[str, Any]:
         return _run_mlx(req, language)
     if req["engine"] == "faster":
         return _run_faster(req, language)
+    if req["engine"] == "fake" and os.environ.get(TEST_HOOK_ENV) == "1":
+        return _run_fake(req, language)
     raise ValueError(f"unknown engine: {req['engine']!r}")
 
 

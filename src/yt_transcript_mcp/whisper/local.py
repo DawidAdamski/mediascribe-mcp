@@ -25,6 +25,25 @@ def kill_group(proc: "subprocess.Popen[Any]") -> None:
         proc.kill()
 
 
+def communicate_or_kill(
+    proc: "subprocess.Popen[Any]", data: str | bytes | None, timeout_s: float
+) -> tuple[Any, Any]:
+    """communicate() that never leaves the process group running.
+
+    On timeout, cancellation or any other BaseException the whole group is killed
+    and reaped before the exception propagates.
+    """
+    try:
+        return proc.communicate(data, timeout=timeout_s)
+    finally:
+        if proc.poll() is None:
+            kill_group(proc)
+            proc.wait()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+
+
 def parse_segments(items: list[dict[str, Any]]) -> list[Segment]:
     out: list[Segment] = []
     for item in items:
@@ -76,10 +95,8 @@ class LocalBackend:
             start_new_session=True,
         )
         try:
-            stdout, stderr = proc.communicate(request, timeout=timeout_s)
+            stdout, stderr = communicate_or_kill(proc, request, timeout_s)
         except subprocess.TimeoutExpired:
-            kill_group(proc)
-            proc.communicate()
             raise TimeoutExceededError(
                 f"Local transcription exceeded the {timeout_s}s limit"
             ) from None
@@ -93,6 +110,6 @@ class LocalBackend:
                 language=str(data.get("language") or lang),
                 source=str(data["source"]),
             )
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             logger.error("whisper worker returned malformed output")
             raise NotAvailableError("Local transcription failed") from None

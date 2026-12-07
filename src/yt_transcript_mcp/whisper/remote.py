@@ -11,7 +11,7 @@ import httpx
 from ..errors import NotAvailableError, TimeoutExceededError
 from ..logging_setup import logger
 from .base import WhisperResult
-from .local import kill_group, parse_segments
+from .local import communicate_or_kill, parse_segments
 
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
 
@@ -48,10 +48,8 @@ def compress_opus(audio: Path) -> Path:
     except OSError:
         raise NotAvailableError("ffmpeg is required for remote transcription") from None
     try:
-        _, stderr = proc.communicate(timeout=600)
+        _, stderr = communicate_or_kill(proc, None, 600)
     except subprocess.TimeoutExpired:
-        kill_group(proc)
-        proc.communicate()
         out.unlink(missing_ok=True)
         raise TimeoutExceededError("Audio compression timed out") from None
     if proc.returncode != 0:
@@ -93,7 +91,7 @@ class RemoteBackend:
                 language=str(data.get("language") or lang),
                 source=f"whisper-remote/{self.model}",
             )
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise NotAvailableError("Remote transcription returned an invalid response") from None
 
     def _post(self, upload: Path, lang: str, timeout_s: int) -> dict[str, Any]:

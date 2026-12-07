@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -10,6 +12,7 @@ import pytest
 from yt_transcript_mcp import whisper
 from yt_transcript_mcp.config import load_settings
 from yt_transcript_mcp.errors import ConfigError, NotAvailableError, TimeoutExceededError
+from yt_transcript_mcp.whisper import local as local_mod
 from yt_transcript_mcp.whisper import worker
 from yt_transcript_mcp.whisper.local import LocalBackend
 from yt_transcript_mcp.whisper.remote import RemoteBackend
@@ -215,3 +218,81 @@ def test_remote_deletes_compressed_file_next_to_input(tmp_path: Path) -> None:
     )
     b.transcribe(audio, "pl", 10)
     assert made and not made[0].exists() and audio.exists()
+
+
+# --- hardening -----------------------------------------------------------------
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _wait_dead(pid: int) -> bool:
+    for _ in range(50):
+        if not _alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_interrupt_during_communicate_kills_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list[int] = []
+    real_kill = local_mod.kill_group
+
+    def spy(proc):  # type: ignore[no-untyped-def]
+        killed.append(proc.pid)
+        real_kill(proc)
+
+    def boom(self, *a, **k):  # type: ignore[no-untyped-def]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(local_mod, "kill_group", spy)
+    monkeypatch.setattr(subprocess.Popen, "communicate", boom)
+    with pytest.raises(KeyboardInterrupt):
+        _local("import time; time.sleep(30)").transcribe(Path("a.wav"), "pl", 10)
+    assert len(killed) == 1 and _wait_dead(killed[0])
+
+
+def test_timeout_kills_grandchild(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    with pytest.raises(TimeoutExceededError):
+        _local(code).transcribe(Path("a.wav"), "pl", 2)
+    assert _wait_dead(int(pidfile.read_text()))
+
+
+def test_real_worker_entry_survives_fd1_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(worker.TEST_HOOK_ENV, "1")
+    proc = subprocess.run(
+        [sys.executable, "-m", "yt_transcript_mcp.whisper.worker"],
+        input=json.dumps({"engine": "fake", "lang": "pl", "audio": "x"}),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["source"] == "fake/x"
+    assert "NOISE-FROM-C-LIBRARY" in proc.stderr
+
+
+@pytest.mark.parametrize("segments", ["abc", ["abc"], [1], [{"text": "x"}]])
+def test_malformed_segments_are_not_available(tmp_path: Path, segments: object) -> None:
+    out = {"language": "pl", "segments": segments, "source": "s"}
+    with pytest.raises(NotAvailableError):
+        _local(f"import sys; sys.stdin.read(); print({json.dumps(out)!r})").transcribe(
+            Path("a.wav"), "pl", 10
+        )
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    resp = httpx.Response(200, json={"segments": segments})
+    with pytest.raises(NotAvailableError):
+        _remote(lambda r: resp).transcribe(audio, "pl", 10)
