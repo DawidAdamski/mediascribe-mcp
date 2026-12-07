@@ -10,7 +10,9 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --extra faster
 
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+# The pinned base can lag behind Debian security fixes: upgrade, then install.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 app \
