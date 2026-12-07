@@ -50,12 +50,19 @@ def _positive_int(value: str) -> int:
 
 
 def _cache_command(args: argparse.Namespace, settings: Settings) -> int:
-    from .store import cache_stats, prune_cache
+    from .store import cache_stats, foreign_entries, prune_cache
 
     root = settings.cache_dir
     if args.cache_command == "stats":
         print(json.dumps(cache_stats(root), indent=2))
         return 0
+    if args.all and foreign_entries(root) and not cache_stats(root)["entries"]:
+        print(
+            f"Refusing --all: {root / 'transcripts'} has entries but none look like "
+            "cached transcripts. Is YTMCP_CACHE_DIR pointing at the right folder?",
+            file=sys.stderr,
+        )
+        return 2
     days = args.older_than if args.older_than is not None else settings.cache_ttl_days
     max_mb = args.max_mb if args.max_mb is not None else settings.cache_max_mb
     max_entries = args.max_entries if args.max_entries is not None else settings.cache_max_entries
@@ -73,6 +80,7 @@ def _cache_command(args: argparse.Namespace, settings: Settings) -> int:
         "all": args.all,
         "files_removed": result.files,
         "videos_removed": result.videos,
+        "failed": result.failed,
         "mb_freed": round(result.bytes / (1024 * 1024), 3),
     }
     print(json.dumps(summary, indent=2))

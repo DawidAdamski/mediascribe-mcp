@@ -116,7 +116,8 @@ def test_symlinked_video_dir_is_not_followed(
     os.utime(victim, (1, 1))
     (tmp_path / "cache" / "transcripts").mkdir(parents=True)
     (tmp_path / "cache" / "transcripts" / A).symlink_to(outside, target_is_directory=True)
-    run(capsys, "prune", "--all")
+    assert cli.main(["cache", "prune", "--all"]) == 2  # nothing cache-shaped: refused
+    capsys.readouterr()
     run(capsys, "prune", "--older-than", "1", "--max-mb", "1", "--max-entries", "1")
     assert victim.read_text() == "keep me"
     assert run(capsys, "stats")["entries"] == 0
@@ -151,3 +152,43 @@ def test_symlinked_transcripts_root_is_ignored(
 def test_invalid_values_rejected() -> None:
     with pytest.raises(SystemExit):
         cli.main(["cache", "prune", "--max-entries", "0"])
+
+
+def _foreign(tmp_path: Path) -> tuple[Path, Path, Path]:
+    base = tmp_path / "cache" / "transcripts"
+    (base / "notes").mkdir(parents=True, exist_ok=True)
+    doc = base / "notes" / "todo.md"
+    doc.write_text("mine")
+    loose = base / "readme.txt"
+    loose.write_text("mine")
+    inside = base / A / "notes.md"
+    inside.parent.mkdir(parents=True, exist_ok=True)
+    inside.write_text("mine")
+    return doc, loose, inside
+
+
+def test_foreign_entries_survive_prune_and_all(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    doc, loose, inside = _foreign(tmp_path)
+    cached = seed(tmp_path, A, 40)
+    keep = seed(tmp_path, B, 0)
+    run(capsys, "prune", "--older-than", "1", "--max-mb", "1", "--max-entries", "1")
+    assert not cached.exists()
+    out = run(capsys, "prune", "--all")
+    assert not keep.exists()
+    assert doc.exists() and loose.exists() and inside.exists()
+    assert out["videos_removed"] == 1  # only B; A still holds a foreign file
+    assert inside.parent.exists()
+
+
+def test_all_refused_when_nothing_is_cache_shaped(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    base = tmp_path / "cache" / "transcripts" / "Documents"
+    base.mkdir(parents=True)
+    (base / "a.md").write_text("mine")
+    assert cli.main(["cache", "prune", "--all"]) == 2
+    captured = capsys.readouterr()
+    assert "Refusing --all" in captured.err and captured.out == ""
+    assert (base / "a.md").exists()

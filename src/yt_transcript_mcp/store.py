@@ -239,18 +239,37 @@ class PruneResult:
     files: int = 0
     videos: int = 0
     bytes: int = 0
+    failed: int = 0
 
 
-def _video_dirs(root: Path) -> list[Path]:
-    """Real per-video directories under ``root/transcripts`` (symlinks are never followed)."""
+_CACHE_FILE_RE = re.compile(
+    rf"^((manual|auto|whisper)\.[a-z0-9]+(-[a-z0-9]+){{0,2}}\.json|{re.escape(_TMP_PREFIX)}[^/]*\.json)$"
+)
+
+
+def _transcripts_children(root: Path) -> list[Path]:
     folder = root / "transcripts"
     if folder.is_symlink():
         return []
     try:
-        children = list(folder.iterdir())
+        return list(folder.iterdir())
     except OSError:
         return []
-    return [c for c in children if c.is_dir() and not c.is_symlink()]
+
+
+def _video_dirs(root: Path) -> list[Path]:
+    """Cache-shaped per-video directories (name is a transcript id; no symlinks)."""
+    return [
+        c
+        for c in _transcripts_children(root)
+        if TRANSCRIPT_ID_RE.fullmatch(c.name) and c.is_dir() and not c.is_symlink()
+    ]
+
+
+def foreign_entries(root: Path) -> int:
+    """Entries in ``root/transcripts`` that do not look like cache directories."""
+    shaped = set(_video_dirs(root))
+    return sum(1 for c in _transcripts_children(root) if c not in shaped)
 
 
 def _files_of(video: Path) -> list[tuple[float, int, Path]]:
@@ -265,7 +284,7 @@ def _files_of(video: Path) -> list[tuple[float, int, Path]]:
             st = path.lstat()
         except OSError:
             continue
-        if stat.S_ISDIR(st.st_mode):
+        if stat.S_ISDIR(st.st_mode) or not _CACHE_FILE_RE.fullmatch(path.name):
             continue  # not part of the layout; left alone
         out.append((st.st_mtime, st.st_size, path))
     return out
@@ -307,7 +326,6 @@ def prune_cache(
     as a link, its target is never touched); ``work/`` is never entered."""
     now = time.time()
     result = PruneResult()
-    removed_videos: set[Path] = set()
     videos: dict[Path, list[tuple[float, int, Path]]] = {}
     for video in _video_dirs(root):
         files = _files_of(video)
@@ -319,6 +337,8 @@ def prune_cache(
         if dry_run or _unlink(path):
             result.files += 1
             result.bytes += size
+        else:
+            result.failed += 1
         videos[video].remove(entry)
 
     if clear_all:
@@ -346,20 +366,23 @@ def prune_cache(
                 drop(video, entry)
                 total -= entry[1]
     for video, files in videos.items():
-        if not files:
+        if files:
+            continue
+        if dry_run:
             result.videos += 1
-            removed_videos.add(video)
-            if not dry_run:
-                try:
-                    video.rmdir()  # only succeeds when empty
-                except OSError:
-                    pass
+            continue
+        try:
+            video.rmdir()  # only succeeds when empty (foreign files keep it)
+            result.videos += 1
+        except OSError:
+            pass
     if not dry_run:
         for video in _video_dirs(root):
-            try:
-                video.rmdir()
-            except OSError:
-                pass
+            if video not in videos:
+                try:
+                    video.rmdir()
+                except OSError:
+                    pass
     return result
 
 
