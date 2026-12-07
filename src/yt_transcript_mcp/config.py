@@ -1,0 +1,225 @@
+"""Environment-driven settings (prefix YTMCP_), validated once at startup."""
+
+import ipaddress
+import os
+from collections.abc import Mapping
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import platformdirs
+from pydantic import (
+    Field,
+    HttpUrl,
+    SecretStr,
+    ValidationError,
+    field_validator,
+)
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from .errors import ConfigError
+from .logging_setup import logger
+from .templating import make_environment
+
+ENV_PREFIX = "YTMCP_"
+_ENV_MAP: ContextVar[Mapping[str, str]] = ContextVar("_ENV_MAP")
+
+
+def _split(value: Any, sep: str) -> Any:
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(sep) if p.strip()]
+    return value
+
+
+class _MapSource(EnvSettingsSource):
+    """Env source reading from the supplied mapping instead of os.environ."""
+
+    def __init__(self, settings_cls: type[BaseSettings], env: Mapping[str, str]) -> None:
+        self._map = env
+        super().__init__(settings_cls)
+
+    def _load_env_vars(self) -> Mapping[str, str | None]:
+        return {k.lower(): v for k, v in self._map.items()}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, frozen=True, extra="ignore")
+
+    transport: Literal["stdio", "http"] = "stdio"
+    host: str = "127.0.0.1"
+    port: int = 8000
+    auth_token: SecretStr | None = None
+    auth_token_file: Path | None = None
+    allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
+    notes_dir: Path | None = None
+    note_template: Path | None = None
+    note_default_tags: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["youtube"])
+    media_dirs: Annotated[list[Path], NoDecode] = Field(default_factory=list)
+
+    whisper_backend: Literal["auto", "mlx", "faster", "remote", "off"] = "auto"
+    whisper_model: str = "large-v3-turbo"
+    whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
+    whisper_compute: str | None = None
+    whisper_remote_url: HttpUrl | None = None
+    whisper_remote_model: str = "whisper-1"
+    whisper_remote_token: SecretStr | None = None
+    whisper_timeout_min: int = 120
+
+    ytdlp_cookies_file: Path | None = None
+    max_duration_min: int = 240
+    playlist_limit: int = 25
+    playlist_max: int = 100
+    playlist_max_whisper_min: int = 300
+    max_concurrent_jobs: int = 1
+    max_active_jobs: int = 10
+    rate_limit_per_min: int = 300
+    max_request_bytes: int = 1048576
+
+    cache_dir: Path = Field(
+        default_factory=lambda: Path(platformdirs.user_cache_dir("yt-transcript-mcp"))
+    )
+    cache_max_mb: int = 500
+    cache_ttl_days: int = 30
+    log_level: Literal["debug", "info", "warning", "error"] = "info"
+    in_container: bool = False
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Only the explicitly supplied mapping; os.environ is not consulted here.
+        return (_MapSource(settings_cls, _ENV_MAP.get(os.environ)),)
+
+    @field_validator("allowed_origins", "note_default_tags", mode="before")
+    @classmethod
+    def _split_commas(cls, v: Any) -> Any:
+        return _split(v, ",")
+
+    @field_validator("media_dirs", mode="before")
+    @classmethod
+    def _split_pathsep(cls, v: Any) -> Any:
+        return _split(v, os.pathsep)
+
+    @field_validator(
+        "auth_token_file",
+        "notes_dir",
+        "note_template",
+        "ytdlp_cookies_file",
+        "cache_dir",
+        mode="after",
+    )
+    @classmethod
+    def _expand_path(cls, v: Path | None) -> Path | None:
+        return v.expanduser() if v is not None else None
+
+    @field_validator("media_dirs", mode="after")
+    @classmethod
+    def _expand_paths(cls, v: list[Path]) -> list[Path]:
+        return [p.expanduser() for p in v]
+
+    @property
+    def whisper_remote_base(self) -> str | None:
+        """Remote whisper URL without a trailing slash, ready for path joining."""
+        if self.whisper_remote_url is None:
+            return None
+        return str(self.whisper_remote_url).rstrip("/")
+
+    @property
+    def resolved_whisper_compute(self) -> str:
+        if self.whisper_compute:
+            return self.whisper_compute
+        return "float16" if self.whisper_device == "cuda" else "int8"
+
+
+def _validate_token(token: str) -> None:
+    if not (32 <= len(token) <= 256):
+        raise ConfigError("YTMCP_AUTH_TOKEN must be 32-256 characters long")
+    if not all(33 <= ord(c) <= 126 for c in token):
+        raise ConfigError("YTMCP_AUTH_TOKEN must be printable ASCII without whitespace")
+
+
+def _is_loopback(host: str | None) -> bool:
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate(s: Settings) -> None:
+    if s.transport == "http":
+        if s.auth_token is None:
+            raise ConfigError("HTTP transport requires YTMCP_AUTH_TOKEN or YTMCP_AUTH_TOKEN_FILE")
+    if s.auth_token is not None:
+        _validate_token(s.auth_token.get_secret_value())
+    if s.playlist_limit > s.playlist_max:
+        raise ConfigError("YTMCP_PLAYLIST_LIMIT must not exceed YTMCP_PLAYLIST_MAX")
+    if s.whisper_backend == "remote" and s.whisper_remote_url is None:
+        raise ConfigError("YTMCP_WHISPER_BACKEND=remote requires YTMCP_WHISPER_REMOTE_URL")
+    url = s.whisper_remote_url
+    if url is not None and url.scheme == "http" and not _is_loopback(url.host):
+        raise ConfigError("YTMCP_WHISPER_REMOTE_URL must use https unless the host is loopback")
+    if s.notes_dir is not None and not s.notes_dir.is_dir():
+        raise ConfigError(f"YTMCP_NOTES_DIR does not exist or is not a directory: {s.notes_dir}")
+    if s.note_template is not None:
+        try:
+            make_environment().from_string(s.note_template.read_text(encoding="utf-8"))
+        except OSError as e:
+            raise ConfigError(f"YTMCP_NOTE_TEMPLATE is not readable: {e}") from e
+        except Exception as e:  # jinja2 TemplateSyntaxError and friends
+            raise ConfigError(f"YTMCP_NOTE_TEMPLATE does not compile: {e}") from e
+
+
+def load_settings(
+    env: Mapping[str, str] | None = None,
+    overrides: Mapping[str, str] | None = None,
+) -> Settings:
+    """Build validated Settings from `env` only (None = os.environ).
+
+    `overrides` use unprefixed keys (e.g. from the CLI) and win over `env`;
+    they are merged before validation.
+    """
+    merged: dict[str, str] = dict(os.environ if env is None else env)
+    for key, value in (overrides or {}).items():
+        merged[ENV_PREFIX + key.upper()] = value
+
+    token_file = merged.get(ENV_PREFIX + "AUTH_TOKEN_FILE")
+    if token_file:
+        if merged.get(ENV_PREFIX + "AUTH_TOKEN"):
+            raise ConfigError("Set only one of YTMCP_AUTH_TOKEN and YTMCP_AUTH_TOKEN_FILE")
+        try:
+            merged[ENV_PREFIX + "AUTH_TOKEN"] = (
+                Path(token_file).expanduser().read_text(encoding="utf-8").strip("\r\n")
+            )
+        except OSError as e:
+            raise ConfigError(f"YTMCP_AUTH_TOKEN_FILE is not readable: {e}") from e
+
+    reset = _ENV_MAP.set(merged)
+    try:
+        settings = Settings()
+    except ValidationError as e:
+        raise ConfigError(f"Invalid configuration: {e}") from e
+    finally:
+        _ENV_MAP.reset(reset)
+
+    _validate(settings)
+
+    if settings.transport == "http" and settings.media_dirs:
+        logger.warning("media_dirs is ignored with the http transport; local files are disabled")
+        settings = settings.model_copy(update={"media_dirs": []})
+    return settings

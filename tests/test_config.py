@@ -1,0 +1,205 @@
+import logging
+import os
+from pathlib import Path
+
+import platformdirs
+import pytest
+from pydantic import ValidationError
+
+from yt_transcript_mcp.config import load_settings
+from yt_transcript_mcp.errors import ConfigError, UserFacingError
+from yt_transcript_mcp.templating import make_environment
+
+TOKEN = "a" * 40
+
+
+def test_defaults() -> None:
+    s = load_settings({})
+    assert s.transport == "stdio"
+    assert s.host == "127.0.0.1"
+    assert s.port == 8000
+    assert s.auth_token is None
+    assert s.auth_token_file is None
+    assert s.allowed_origins == []
+    assert s.notes_dir is None
+    assert s.note_template is None
+    assert s.note_default_tags == ["youtube"]
+    assert s.media_dirs == []
+    assert s.whisper_backend == "auto"
+    assert s.whisper_device == "auto"
+    assert s.whisper_compute is None
+    assert s.resolved_whisper_compute == "int8"
+    assert s.whisper_model == "large-v3-turbo"
+    assert s.whisper_remote_url is None
+    assert s.whisper_remote_base is None
+    assert s.whisper_remote_model == "whisper-1"
+    assert s.whisper_remote_token is None
+    assert s.whisper_timeout_min == 120
+    assert s.ytdlp_cookies_file is None
+    assert s.max_duration_min == 240
+    assert s.playlist_limit == 25
+    assert s.playlist_max == 100
+    assert s.playlist_max_whisper_min == 300
+    assert s.max_concurrent_jobs == 1
+    assert s.max_active_jobs == 10
+    assert s.rate_limit_per_min == 300
+    assert s.max_request_bytes == 1048576
+    assert s.cache_dir == Path(platformdirs.user_cache_dir("yt-transcript-mcp"))
+    assert s.cache_max_mb == 500
+    assert s.cache_ttl_days == 30
+    assert s.log_level == "info"
+    assert s.in_container is False
+
+
+def test_compute_resolution() -> None:
+    assert load_settings({"YTMCP_WHISPER_DEVICE": "cpu"}).resolved_whisper_compute == "int8"
+    assert load_settings({"YTMCP_WHISPER_DEVICE": "cuda"}).resolved_whisper_compute == "float16"
+    s = load_settings({"YTMCP_WHISPER_DEVICE": "cuda", "YTMCP_WHISPER_COMPUTE": "int8_float16"})
+    assert s.resolved_whisper_compute == "int8_float16"
+
+
+def test_isolated_from_os_environ(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YTMCP_PORT", "9999")
+    assert load_settings({}).port == 8000
+
+
+def test_none_reads_os_environ(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("YTMCP_PORT", "9999")
+    assert load_settings().port == 9999
+
+
+def test_frozen() -> None:
+    s = load_settings({})
+    with pytest.raises(ValidationError):
+        s.transport = "http"  # type: ignore[misc]
+
+
+def test_override_validated() -> None:
+    with pytest.raises(ConfigError, match="YTMCP_AUTH_TOKEN"):
+        load_settings({}, overrides={"TRANSPORT": "http"})
+
+
+def test_override_wins() -> None:
+    assert load_settings({"YTMCP_PORT": "1"}, overrides={"PORT": "2"}).port == 2
+
+
+def test_invalid_value_is_config_error() -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_PORT": "abc"})
+
+
+@pytest.mark.parametrize("bad", ["a" * 31, "a" * 257, "a" * 31 + " ", "ą" * 40])
+def test_token_rules_reject(bad: str) -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_TRANSPORT": "http", "YTMCP_AUTH_TOKEN": bad})
+
+
+def test_token_ok() -> None:
+    s = load_settings({"YTMCP_TRANSPORT": "http", "YTMCP_AUTH_TOKEN": TOKEN})
+    assert s.auth_token is not None
+    assert s.auth_token.get_secret_value() == TOKEN
+
+
+def test_token_file(tmp_path: Path) -> None:
+    f = tmp_path / "token"
+    f.write_text(TOKEN + "\n")
+    s = load_settings({"YTMCP_TRANSPORT": "http", "YTMCP_AUTH_TOKEN_FILE": str(f)})
+    assert s.auth_token is not None
+    assert s.auth_token.get_secret_value() == TOKEN
+    with pytest.raises(ConfigError):
+        load_settings(
+            {
+                "YTMCP_TRANSPORT": "http",
+                "YTMCP_AUTH_TOKEN_FILE": str(f),
+                "YTMCP_AUTH_TOKEN": TOKEN,
+            }
+        )
+
+
+def test_token_file_missing(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_AUTH_TOKEN_FILE": str(tmp_path / "nope")})
+
+
+def test_media_dirs_parsing() -> None:
+    s = load_settings({"YTMCP_MEDIA_DIRS": "~/a" + os.pathsep + "/b"})
+    assert s.media_dirs == [Path.home() / "a", Path("/b")]
+
+
+def test_list_parsing_commas() -> None:
+    s = load_settings(
+        {
+            "YTMCP_ALLOWED_ORIGINS": "https://a.example, https://b.example",
+            "YTMCP_NOTE_DEFAULT_TAGS": "x,y",
+        }
+    )
+    assert s.allowed_origins == ["https://a.example", "https://b.example"]
+    assert s.note_default_tags == ["x", "y"]
+
+
+def test_media_dirs_dropped_over_http(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="yt_transcript_mcp"):
+        s = load_settings(
+            {
+                "YTMCP_TRANSPORT": "http",
+                "YTMCP_AUTH_TOKEN": TOKEN,
+                "YTMCP_MEDIA_DIRS": "/b",
+            }
+        )
+    assert s.media_dirs == []
+    assert "media_dirs" in caplog.text
+
+
+def test_playlist_limit_above_max() -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_PLAYLIST_LIMIT": "50", "YTMCP_PLAYLIST_MAX": "10"})
+
+
+def test_remote_requires_url() -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_WHISPER_BACKEND": "remote"})
+
+
+def test_remote_plain_http_rejected() -> None:
+    base = {"YTMCP_WHISPER_BACKEND": "remote"}
+    with pytest.raises(ConfigError):
+        load_settings({**base, "YTMCP_WHISPER_REMOTE_URL": "http://example.com"})
+    s = load_settings({**base, "YTMCP_WHISPER_REMOTE_URL": "http://127.0.0.1:9000"})
+    assert s.whisper_remote_url is not None
+    load_settings({**base, "YTMCP_WHISPER_REMOTE_URL": "https://example.com"})
+
+
+def test_remote_base_strips_trailing_slash() -> None:
+    s = load_settings({"YTMCP_WHISPER_REMOTE_URL": "https://example.com/v1/"})
+    assert s.whisper_remote_base == "https://example.com/v1"
+    s = load_settings({"YTMCP_WHISPER_REMOTE_URL": "https://example.com"})
+    assert s.whisper_remote_base == "https://example.com"
+
+
+def test_notes_dir_must_exist(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_NOTES_DIR": str(tmp_path / "missing")})
+    assert load_settings({"YTMCP_NOTES_DIR": str(tmp_path)}).notes_dir == tmp_path
+
+
+def test_bad_template_rejected(tmp_path: Path) -> None:
+    f = tmp_path / "t.md"
+    f.write_text("{% if %}broken")
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_NOTE_TEMPLATE": str(f)})
+    with pytest.raises(ConfigError):
+        load_settings({"YTMCP_NOTE_TEMPLATE": str(tmp_path / "missing.md")})
+
+
+def test_template_with_yaml_str_filter_passes(tmp_path: Path) -> None:
+    f = tmp_path / "t.md"
+    f.write_text("title: {{ title | yaml_str }}\n")
+    assert load_settings({"YTMCP_NOTE_TEMPLATE": str(f)}).note_template == f
+    out = make_environment().from_string("{{ t | yaml_str }}").render(t='a "ż"')
+    assert out == '"a \\"ż\\""'
+
+
+def test_user_facing_error_codes() -> None:
+    e = UserFacingError("boom")
+    assert e.code == "error"
+    assert str(e) == "boom"
