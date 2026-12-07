@@ -1,0 +1,172 @@
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from yt_transcript_mcp.errors import InvalidUrlError
+from yt_transcript_mcp.store import (
+    TRANSCRIPT_ID_RE,
+    Transcript,
+    TranscriptStore,
+    kind_of,
+)
+
+VID = "dQw4w9WgXcQ"
+
+
+def make(
+    video_id: str = VID,
+    source: str = "youtube-captions-manual",
+    language: str = "en",
+    text: str = "hello",
+) -> Transcript:
+    return Transcript(
+        video_id=video_id,
+        url=f"https://www.youtube.com/watch?v={video_id}",
+        title="Title",
+        channel="Channel",
+        published="2024-01-01",
+        duration_s=60,
+        language=language,
+        source=source,
+        plain_text=text,
+        timed_text=f"[00:00] {text}",
+        created="2026-12-07T00:00:00+00:00",
+    )
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> TranscriptStore:
+    return TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+
+
+def test_roundtrip(store: TranscriptStore) -> None:
+    t = make()
+    store.put(t)
+    assert store.get(VID, "auto", "en") == t
+    assert Transcript.from_dict(t.to_dict()) == t
+
+
+def test_atomic(store: TranscriptStore, tmp_path: Path) -> None:
+    store.put(make())
+    files = sorted(p.name for p in (tmp_path / "transcripts" / VID).iterdir())
+    assert files == ["manual.en.json"]
+
+
+def test_selection_rules(store: TranscriptStore) -> None:
+    store.put(make(source="youtube-captions-manual"))
+    store.put(make(source="whisper-mlx/large-v3-turbo"))
+    got = store.get(VID, "captions", "auto")
+    assert got is not None and got.source == "youtube-captions-manual"
+    got = store.get(VID, "whisper", "auto")
+    assert got is not None and got.source == "whisper-mlx/large-v3-turbo"
+    best = store.best(VID)
+    assert best is not None and best.source == "youtube-captions-manual"
+
+
+def test_captions_mode_ignores_whisper(store: TranscriptStore) -> None:
+    store.put(make(source="whisper-remote/whisper-1"))
+    assert store.get(VID, "captions", "auto") is None
+    assert store.get(VID, "auto", "auto") is not None
+
+
+def test_exact_lang_and_newest_any(store: TranscriptStore, tmp_path: Path) -> None:
+    store.put(make(source="youtube-captions-auto", language="en"))
+    store.put(make(source="youtube-captions-auto", language="de"))
+    folder = tmp_path / "transcripts" / VID
+    now = time.time()
+    os.utime(folder / "auto.en.json", (now - 100, now - 100))
+    os.utime(folder / "auto.de.json", (now - 50, now - 50))
+    got = store.get(VID, "captions", "auto")
+    assert got is not None and got.language == "de"
+    got = store.get(VID, "captions", "en")
+    assert got is not None and got.language == "en"
+    assert store.get(VID, "captions", "fr") is None
+
+
+def test_lang_key_is_case_insensitive(store: TranscriptStore) -> None:
+    store.put(make(language="en-US"))
+    got = store.get(VID, "auto", "en-us")
+    assert got is not None and got.language == "en-US"
+
+
+def test_ttl(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=1)
+    store.put(make())
+    old = time.time() - 2 * 86400
+    os.utime(tmp_path / "transcripts" / VID / "manual.en.json", (old, old))
+    assert store.prune() == 1
+    assert store.get(VID, "auto", "auto") is None
+    assert not (tmp_path / "transcripts" / VID).exists()
+
+
+def test_size_limit(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path, max_mb=1, ttl_days=30)
+    ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+    now = time.time()
+    for i, vid in enumerate(ids):
+        store.put(make(video_id=vid, text="x" * 300_000))  # plain + timed ~ 600 KB
+        stamp = now - 300 + i * 100
+        os.utime(tmp_path / "transcripts" / vid / "manual.en.json", (stamp, stamp))
+    assert store.count() == 1
+    assert store.best("ccccccccccc") is not None
+
+
+def test_rejects_bad_id(store: TranscriptStore) -> None:
+    with pytest.raises(InvalidUrlError):
+        store.get("../x", "auto", "auto")
+    with pytest.raises(InvalidUrlError):
+        store.put(make(video_id="../../etc/xx"))
+    with pytest.raises(InvalidUrlError):
+        store.best(VID + "\n")
+
+
+def test_rejects_bad_lang(store: TranscriptStore) -> None:
+    for bad in ("../en", "en/..", "e", "en\n", "toolongcode", ""):
+        with pytest.raises(InvalidUrlError):
+            store.get(VID, "auto", bad)
+    with pytest.raises(InvalidUrlError):
+        store.put(make(language="../../x"))
+    with pytest.raises(InvalidUrlError):
+        store.put(make(language="auto"))
+
+
+def test_count(store: TranscriptStore) -> None:
+    assert store.count() == 0
+    store.put(make())
+    store.put(make(source="whisper-faster/small"))
+    store.put(make(video_id="file-0123456789ab", source="whisper-faster/small"))
+    assert store.count() == 3
+
+
+def test_id_regex() -> None:
+    assert TRANSCRIPT_ID_RE.fullmatch(VID)
+    assert TRANSCRIPT_ID_RE.fullmatch("file-0123456789ab")
+    assert not TRANSCRIPT_ID_RE.fullmatch("file-0123456789AB")
+    assert not TRANSCRIPT_ID_RE.fullmatch(VID + "\n")
+
+
+def test_kind_of() -> None:
+    assert kind_of("youtube-captions-manual") == "manual"
+    assert kind_of("youtube-captions-auto") == "auto"
+    assert kind_of("whisper-remote/whisper-1") == "whisper"
+    with pytest.raises(ValueError):
+        kind_of("other")
+
+
+def test_corrupt_entry_dropped(store: TranscriptStore, tmp_path: Path) -> None:
+    store.put(make())
+    path = tmp_path / "transcripts" / VID / "manual.en.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert store.get(VID, "auto", "en") is None
+    assert not path.exists()
+
+
+def test_work_dir_purged_at_init(tmp_path: Path) -> None:
+    leftover = tmp_path / "work" / "dl-old" / "audio.wav"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"x")
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+    assert store.work_dir() == tmp_path / "work"
+    assert list(store.work_dir().iterdir()) == []

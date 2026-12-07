@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar
 
-from .errors import BusyError, UserFacingError
+from .errors import BusyError, InternalError, UserFacingError
 from .logging_setup import logger
 
 T = TypeVar("T")
@@ -30,15 +30,6 @@ T = TypeVar("T")
 ProgressFn = Callable[[str], None]
 JobKind = Literal["transcript", "playlist"]
 JobStatus = Literal["running", "done", "error"]
-
-
-class InternalError(UserFacingError):
-    """Generic stand-in for an unexpected exception; details go to the log only."""
-
-    code = "internal"
-
-    def __init__(self) -> None:
-        super().__init__("Internal error")
 
 
 def _now() -> str:

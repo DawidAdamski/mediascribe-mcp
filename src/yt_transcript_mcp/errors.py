@@ -47,3 +47,12 @@ class NotCachedError(UserFacingError):
 
 class TimeoutExceededError(UserFacingError):
     code = "timeout"
+
+
+class InternalError(UserFacingError):
+    """Generic stand-in for an unexpected exception; details go to the log only."""
+
+    code = "internal"
+
+    def __init__(self) -> None:
+        super().__init__("Internal error")
