@@ -187,10 +187,15 @@ without an account or API key:
   not reused for a request with `lang="en"` (a new caption fetch happens).
 - **Progress in foreground calls.** Progress messages reach clients that run
   long tools as background tasks; a plain blocking call gets no progress.
-- **Shutdown waits for a running in-process Whisper run.** Stopping the server
-  refuses new work, but a transcription already running (for example with the
-  `mlx` backend) is not interrupted: the process exits once it finishes, at most
-  after `YTMCP_WHISPER_TIMEOUT_MIN`.
+- **Shutdown ends running jobs.** Whisper always runs out of process (a worker
+  subprocess for the `mlx` and `faster` backends; `remote` uses an `ffmpeg`
+  subprocess for compression), as do `ffmpeg`/`ffprobe` for local files. On
+  SIGTERM or SIGINT the server kills the process groups of these subprocesses
+  and exits (over HTTP after uvicorn's graceful shutdown, at most 10 s). Running
+  jobs are lost; finished transcripts stay cached. If the server is killed
+  outright (SIGKILL), a Whisper worker notices within about a second that its
+  parent is gone and exits; the `ffmpeg` that yt-dlp starts for audio
+  extraction finishes its conversion and exits.
 - **FastMCP's own log lines are not redacted.** Our logger (`yt_transcript_mcp`,
   including tool-call errors) masks the auth and remote Whisper tokens. FastMCP
   also logs on its own logger to stderr: server start-up (name, transport),

@@ -4,7 +4,10 @@ In stdio mode stdout belongs to the MCP protocol: everything else goes to stderr
 """
 
 import argparse
+import os
+import signal
 import sys
+from types import FrameType
 
 from .config import _is_loopback, load_settings
 from .errors import ConfigError
@@ -20,6 +23,26 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--transport", choices=["stdio", "http"], default=None)
     sub.add_parser("doctor", help="print the server status as JSON and exit")
     return parser
+
+
+def _on_shutdown_signal(signum: int, frame: FrameType | None) -> None:
+    """Kill running Whisper/ffmpeg process groups, then exit at once.
+
+    The subprocesses lead their own sessions, so they would otherwise outlive
+    the server. Cache writes are atomic and work dirs of a dead pid are removed
+    at the next start-up, so an immediate exit loses nothing but running jobs.
+    """
+    from .whisper.local import kill_active_groups
+
+    kill_active_groups()
+    os._exit(128 + signum)
+
+
+def install_signal_handlers() -> None:
+    """SIGTERM/SIGINT handlers for ``serve``. With HTTP, uvicorn installs its own
+    for a graceful shutdown and re-raises the signal afterwards, which ends here."""
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _on_shutdown_signal)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -55,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             "HTTP server on %s is exposed without TLS; put it behind a reverse proxy",
             settings.host,
         )
+    install_signal_handlers()
     server.run(mcp, settings)
     return 0
 

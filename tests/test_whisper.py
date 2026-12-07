@@ -333,3 +333,96 @@ def test_ffmpeg_path_interrupt_kills_group(monkeypatch: pytest.MonkeyPatch, tmp_
     with pytest.raises(KeyboardInterrupt):
         compress_opus(audio)
     assert len(killed) == 1 and _wait_dead(killed[0])
+
+
+def test_worker_exits_when_server_dies(tmp_path: Path) -> None:
+    """A worker whose parent is SIGKILLed exits by itself (parent-death watchdog).
+
+    The test keeps the worker's stdin open, so it is not EOF that ends it.
+    """
+    read_fd, write_fd = os.pipe()
+    pidfile = tmp_path / "worker.pid"
+    parent_code = (
+        "import subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-m', 'yt_transcript_mcp.whisper.worker'],\n"
+        f"    stdin={read_fd}, pass_fds=({read_fd},), start_new_session=True)\n"
+        f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", parent_code], pass_fds=(read_fd,))
+    os.close(read_fd)
+    try:
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.1)
+        worker_pid = int(pidfile.read_text())
+        time.sleep(1.5)  # the worker is up and blocked on stdin
+        assert _alive(worker_pid)
+        parent.kill()
+        parent.wait()
+        assert _wait_dead(worker_pid)
+    finally:
+        os.close(write_fd)
+        parent.kill()
+        parent.wait()
+
+
+def test_kill_active_groups_kills_registered_subprocesses(tmp_path: Path) -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            local_mod.communicate_or_kill(proc, None, 30)
+        except BaseException as e:  # pragma: no cover - reported below
+            errors.append(e)
+
+    import threading
+
+    t = threading.Thread(target=run)
+    t.start()
+    for _ in range(50):
+        if proc in local_mod._ACTIVE:
+            break
+        time.sleep(0.05)
+    assert local_mod.kill_active_groups() == 1
+    t.join(10)
+    assert not t.is_alive() and not errors
+    assert proc.returncode == -9
+    assert proc not in local_mod._ACTIVE
+
+
+def test_sigterm_handler_kills_subprocess_groups(tmp_path: Path) -> None:
+    pidfile = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys, threading, time\n"
+        "from yt_transcript_mcp import cli\n"
+        "from yt_transcript_mcp.whisper.local import communicate_or_kill\n"
+        "cli.install_signal_handlers()\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "    stdout=subprocess.PIPE, start_new_session=True)\n"
+        "threading.Thread(target=communicate_or_kill, args=(p, None, 60), daemon=True).start()\n"
+        "time.sleep(0.5)\n"
+        f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    server = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.1)
+        child = int(pidfile.read_text())
+        assert _alive(child)
+        server.terminate()
+        assert server.wait(10) == 128 + 15
+        assert _wait_dead(child)
+    finally:
+        server.kill()
+        server.wait()
+

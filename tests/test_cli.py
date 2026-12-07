@@ -18,6 +18,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             monkeypatch.delenv(key)
     monkeypatch.setenv("YTMCP_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("YTMCP_WHISPER_BACKEND", "off")
+    # Never replace pytest's own SIGINT/SIGTERM handling in-process.
+    monkeypatch.setattr(cli, "install_signal_handlers", lambda: None)
 
 
 def test_http_flag_without_token_exits_2(capsys: pytest.CaptureFixture[str]) -> None:

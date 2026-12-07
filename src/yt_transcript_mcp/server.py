@@ -88,6 +88,8 @@ UNKNOWN_JOB_HINT = (
 JOB_HINT = "Poll job_status(job_id) every 10-30 s until status is 'done' or 'error'."
 NO_WHISPER_WARNING = "No Whisper backend: videos without captions cannot be transcribed"
 TASK_RESULT_TTL = timedelta(hours=1)
+# Work dirs of other processes untouched for whisper_timeout_min + this are stale.
+WORK_DIR_MARGIN_MIN = 60
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
 # Shared parameter types (validated by pydantic before a tool runs).
@@ -431,7 +433,12 @@ def build_server(
     cache = (
         store
         if store is not None
-        else TranscriptStore(settings.cache_dir, settings.cache_max_mb, settings.cache_ttl_days)
+        else TranscriptStore(
+            settings.cache_dir,
+            settings.cache_max_mb,
+            settings.cache_ttl_days,
+            stale_after_s=(settings.whisper_timeout_min + WORK_DIR_MARGIN_MIN) * 60,
+        )
     )
     queue = WorkQueue(settings.max_concurrent_jobs)
     jobs = JobRegistry(settings.max_active_jobs)
@@ -845,6 +852,9 @@ def run(mcp: FastMCP, settings: Settings) -> None:
             log_config=None,
             server_header=False,
             limit_concurrency=http_concurrency_limit(settings),
+            # Bounded, so the re-raised signal reaches the CLI handler that
+            # kills running Whisper/ffmpeg process groups.
+            timeout_graceful_shutdown=10,
         )
     else:
         mcp.run("stdio", show_banner=False)

@@ -3,7 +3,12 @@
 Layout::
 
     root/transcripts/<video_id>/<kind>.<lang>.json   kind in {manual, auto, whisper}
-    root/work/                                       scratch space for audio downloads
+    root/work/<pid>-<random>/                        per-process scratch space for audio
+
+Several server processes may share one ``root`` (e.g. two stdio clients using
+the default cache dir): each gets its own work directory, and at start-up only
+stale sibling directories are removed (owner pid gone, or nothing in them
+touched for longer than ``stale_after_s``).
 
 Both ``video_id`` and ``lang`` end up in file names, so every public method
 validates them (``InvalidUrlError`` otherwise). ``lang`` is lower-cased for the
@@ -12,9 +17,11 @@ file name; ``Transcript.language`` keeps its original spelling.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -38,6 +45,8 @@ _MODE_KINDS: dict[str, tuple[Kind, ...]] = {
     "auto": ("manual", "auto", "whisper"),
 }
 _TMP_PREFIX = ".tmp-"
+_WORK_RE = re.compile(r"^(\d+)-[0-9a-f]{8,}$")
+DEFAULT_STALE_AFTER_S = 3 * 3600
 
 
 @dataclass
@@ -104,28 +113,40 @@ def check_lang(lang: str) -> str:
 class TranscriptStore:
     """Thread-safe: writes and pruning are serialised; reads tolerate concurrent pruning.
 
-    Use exactly one store per ``root`` per process: ``__init__`` deletes
-    everything in ``root/work`` (leftovers of a crashed run), which would destroy
-    the in-flight downloads of a second store or process sharing that root.
+    Audio scratch space lives in ``root/work/<pid>-<random>``, private to this
+    store. At start-up sibling work directories are removed only when they are
+    stale: the owning pid no longer exists, or nothing inside has been modified
+    for ``stale_after_s`` seconds (that also covers pid reuse, e.g. every
+    container's server is pid 1). The server passes the Whisper timeout plus a
+    margin, so an in-flight download or transcription of another process
+    sharing ``root`` is never removed. The own directory is removed at exit.
     Expired entries are pruned at start-up, on every ``put``, and skipped by
     ``get`` in between.
     """
 
-    def __init__(self, root: Path, max_mb: int, ttl_days: int) -> None:
+    def __init__(
+        self,
+        root: Path,
+        max_mb: int,
+        ttl_days: int,
+        stale_after_s: int = DEFAULT_STALE_AFTER_S,
+    ) -> None:
         self._root = root
         self._dir = root / "transcripts"
-        self._work = root / "work"
+        self._work_root = root / "work"
+        self._work = self._work_root / f"{os.getpid()}-{secrets.token_hex(4)}"
         self._max_bytes = max_mb * 1024 * 1024
         self._ttl_s = ttl_days * 86400
         self._lock = threading.RLock()
         self._dir.mkdir(parents=True, exist_ok=True)
-        # Leftovers of a crashed run: nothing in work/ outlives the process.
-        shutil.rmtree(self._work, ignore_errors=True)
-        self._work.mkdir(parents=True, exist_ok=True)
+        self._work_root.mkdir(parents=True, exist_ok=True)
+        remove_stale_work_dirs(self._work_root, stale_after_s)
+        self._work.mkdir()
+        atexit.register(shutil.rmtree, self._work, ignore_errors=True)
         self.prune()
 
     def work_dir(self) -> Path:
-        """Scratch directory for audio, on the cache volume (not /tmp)."""
+        """This process's scratch directory for audio, on the cache volume (not /tmp)."""
         self._work.mkdir(parents=True, exist_ok=True)
         return self._work
 
@@ -231,6 +252,54 @@ def count_entries(root: Path) -> int:
     """Number of cached transcripts under ``root``, read-only (no pruning, no work/ cleanup)."""
     folder = root / "transcripts"
     return sum(1 for p in folder.glob("*/*.json") if not p.name.startswith(_TMP_PREFIX))
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, ValueError):
+        return pid > 0  # exists but belongs to someone else (or unusable: keep)
+    return True
+
+
+def _newest_mtime(path: Path) -> float:
+    """Latest mtime of ``path`` and anything below it (0 if it vanished)."""
+    newest = _mtime_or_zero(path)
+    for dirpath, dirnames, filenames in os.walk(path):
+        for name in (*dirnames, *filenames):
+            newest = max(newest, _mtime_or_zero(Path(dirpath) / name))
+    return newest
+
+
+def remove_stale_work_dirs(work_root: Path, stale_after_s: float) -> int:
+    """Remove work directories of other processes that are certainly finished.
+
+    A directory is stale when its pid (``<pid>-<random>``) is not running, or
+    when nothing in it changed for ``stale_after_s`` seconds. Entries that do
+    not follow the naming scheme (older versions used ``work/dl-*``) are judged
+    by age only.
+    """
+    removed = 0
+    now = time.time()
+    try:
+        entries = list(work_root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        match = _WORK_RE.fullmatch(entry.name)
+        dead = match is not None and not _pid_alive(int(match.group(1)))
+        if not dead and now - _newest_mtime(entry) <= stale_after_s:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+        removed += 1
+    return removed
 
 
 def _mtime_or_zero(path: Path) -> float:

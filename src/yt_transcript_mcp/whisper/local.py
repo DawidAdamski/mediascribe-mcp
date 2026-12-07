@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -15,6 +16,11 @@ from ..logging_setup import logger
 from .base import WhisperResult
 
 WORKER_CMD = (sys.executable, "-m", "yt_transcript_mcp.whisper.worker")
+
+# Subprocesses currently inside communicate_or_kill (Whisper worker, ffmpeg,
+# ffprobe), so a signal handler can kill their process groups on shutdown.
+_ACTIVE: set["subprocess.Popen[Any]"] = set()
+_ACTIVE_LOCK = threading.Lock()
 
 
 def kill_group(proc: "subprocess.Popen[Any]") -> None:
@@ -31,8 +37,11 @@ def communicate_or_kill(
     """communicate() that never leaves the process group running.
 
     On timeout, cancellation or any other BaseException the whole group is killed
-    and reaped before the exception propagates.
+    and reaped before the exception propagates. While it runs, ``proc`` is
+    registered for ``kill_active_groups``.
     """
+    with _ACTIVE_LOCK:
+        _ACTIVE.add(proc)
     try:
         return proc.communicate(data, timeout=timeout_s)
     except BaseException:
@@ -42,9 +51,27 @@ def communicate_or_kill(
         proc.wait()
         raise
     finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(proc)
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def kill_active_groups() -> int:
+    """Kill the process groups of all registered subprocesses; returns how many.
+
+    Safe to call from a signal handler: it never blocks for long on the lock.
+    """
+    if not _ACTIVE_LOCK.acquire(timeout=1):
+        return 0
+    try:
+        procs = list(_ACTIVE)
+    finally:
+        _ACTIVE_LOCK.release()
+    for proc in procs:
+        kill_group(proc)
+    return len(procs)
 
 
 def parse_segments(items: list[dict[str, Any]]) -> list[Segment]:

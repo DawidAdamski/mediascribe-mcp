@@ -7,6 +7,8 @@ Engine packages are optional extras and are imported lazily.
 import json
 import os
 import sys
+import threading
+import time
 from typing import Any, TextIO
 
 
@@ -106,7 +108,35 @@ def main(stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
     return 0
 
 
+PARENT_POLL_S = 1.0
+
+
+def _watch_parent(parent: int, poll_s: float = PARENT_POLL_S) -> None:
+    """Exit as soon as the server that started us is gone.
+
+    The worker leads its own session (so a timeout can kill its whole group),
+    which also means it does not die with the server: when the server is killed
+    the worker is re-parented and ``getppid()`` changes.
+    """
+    while True:
+        time.sleep(poll_s)
+        if os.getppid() != parent:
+            os._exit(1)
+
+
+def start_parent_watchdog(poll_s: float = PARENT_POLL_S) -> threading.Thread:
+    thread = threading.Thread(
+        target=_watch_parent,
+        args=(os.getppid(), poll_s),
+        name="ytmcp-parent-watchdog",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
 def _entry() -> int:
+    start_parent_watchdog()
     # Also silence C-level writes to fd 1: keep a private copy for the result.
     real = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)

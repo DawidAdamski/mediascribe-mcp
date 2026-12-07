@@ -1,4 +1,7 @@
 import os
+import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -163,13 +166,60 @@ def test_corrupt_entry_dropped(store: TranscriptStore, tmp_path: Path) -> None:
     assert not path.exists()
 
 
-def test_work_dir_purged_at_init(tmp_path: Path) -> None:
-    leftover = tmp_path / "work" / "dl-old" / "audio.wav"
-    leftover.parent.mkdir(parents=True)
-    leftover.write_bytes(b"x")
+def _dead_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid  # reaped, so (barring immediate reuse) no longer running
+
+
+def test_work_dir_is_per_process(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
-    assert store.work_dir() == tmp_path / "work"
-    assert list(store.work_dir().iterdir()) == []
+    work = store.work_dir()
+    assert work.parent == tmp_path / "work"
+    assert re.fullmatch(rf"{os.getpid()}-[0-9a-f]{{8}}", work.name)
+    other = TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+    assert other.work_dir() != work
+
+
+def test_live_work_dir_survives_second_store(tmp_path: Path) -> None:
+    a = TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+    inflight = a.work_dir() / "dl-x" / "audio.wav"
+    inflight.parent.mkdir()
+    inflight.write_bytes(b"partial")
+    TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+    assert inflight.read_bytes() == b"partial"
+
+
+def test_live_work_dir_of_other_process_survives(tmp_path: Path) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        theirs = tmp_path / "work" / f"{child.pid}-abcdef12" / "dl-y" / "audio.wav"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_bytes(b"x")
+        TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
+        assert theirs.exists()
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_stale_work_dirs_removed_at_init(tmp_path: Path) -> None:
+    dead = tmp_path / "work" / f"{_dead_pid()}-0123abcd" / "dl-old" / "audio.wav"
+    dead.parent.mkdir(parents=True)
+    dead.write_bytes(b"x")
+    # Own pid (alive) but untouched for longer than stale_after_s: e.g. pid reuse.
+    old = tmp_path / "work" / f"{os.getpid()}-feedbeef"
+    (old / "dl-z").mkdir(parents=True)
+    legacy = tmp_path / "work" / "dl-legacy"
+    legacy.mkdir()
+    past = time.time() - 7200
+    for p in (old / "dl-z", old, legacy):
+        os.utime(p, (past, past))
+    fresh_legacy = tmp_path / "work" / "dl-fresh"
+    fresh_legacy.mkdir()
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30, stale_after_s=3600)
+    left = sorted(p.name for p in (tmp_path / "work").iterdir())
+    assert left == sorted(["dl-fresh", store.work_dir().name])
 
 
 def test_non_utf8_entry_dropped(store: TranscriptStore, tmp_path: Path) -> None:
