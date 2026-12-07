@@ -14,7 +14,7 @@ container is read-only, runs as a non-root user without capabilities and listens
 only on `127.0.0.1` of the host.
 
 ```bash
-git clone https://github.com/<org>/yt-transcript-mcp
+git clone https://github.com/<owner>/yt-transcript-mcp
 cd yt-transcript-mcp
 
 # 1. Create the token secret (32-256 printable characters).
@@ -74,7 +74,7 @@ claude mcp add yt -- uv run --directory /path/to/yt-transcript-mcp --extra mlx y
 
 Over stdio, local audio/video files can be transcribed from the folders listed in
 `YTMCP_MEDIA_DIRS`. `yt-transcript-mcp doctor` prints the server status as JSON.
-More clients (Claude Desktop, Hermes, generic) are in [docs/clients.md](docs/clients.md).
+More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md).
 
 ## Tools
 

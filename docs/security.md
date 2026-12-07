@@ -165,6 +165,11 @@ without an account or API key:
 
 ## Known limitations
 
+- **One cache dir per pid namespace.** Several stdio processes on the same host
+  may share a cache dir. Sharing one between different pid namespaces (host and
+  container, two containers, NFS across hosts) is unsupported: the stale
+  work-folder sweep judges liveness by pid and may delete the other side's
+  in-flight download. Use separate cache dirs or volumes.
 - **Background tasks (Tasks extension) live in memory.** Task state and results
   are kept in an in-process store for one hour after a task finishes
   (`execution_ttl`), and at most `YTMCP_MAX_ACTIVE_JOBS` tasks run at once.

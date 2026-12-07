@@ -81,6 +81,29 @@ raise the limits. Videos with captions never wait for the Whisper queue.
 The Whisper time budget of a playlist run (`YTMCP_PLAYLIST_MAX_WHISPER_MIN`)
 would be exceeded. Use `mode="captions"`, a smaller `limit`, or raise the budget.
 
+## Cache grows / disk space
+
+The transcript cache is bounded by `YTMCP_CACHE_TTL_DAYS` (30), `YTMCP_CACHE_MAX_MB`
+(500) and `YTMCP_CACHE_MAX_ENTRIES` (2000), applied at start-up and on every
+write. To look or clean up now:
+
+```bash
+yt-transcript-mcp cache stats
+yt-transcript-mcp cache prune --dry-run      # what the configured limits would remove
+yt-transcript-mcp cache prune                # do it
+yt-transcript-mcp cache prune --all          # clear every cached transcript
+```
+
+In Docker: `docker exec <container> yt-transcript-mcp cache stats`. See
+[configuration](configuration.md#cache) for the flags. Work folders of running
+servers are never touched.
+
+Whisper models are **not** managed by this command. They live in the Hugging Face
+cache: `HF_HOME` or `~/.cache/huggingface` natively, the `/data/models` volume in
+Docker. To free space, run `huggingface-cli delete-cache` (interactive), or
+delete the model's `models--<owner>--<name>` folder under `hub/` in that cache
+while no server is using it. A deleted model is downloaded again on next use.
+
 ## Notes are not saved
 
 `notes_enabled: false` means `YTMCP_NOTES_DIR` is unset. In Docker the mounted

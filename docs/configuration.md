@@ -62,9 +62,27 @@ The only command line option is `serve --transport stdio|http`, which overrides
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `YTMCP_CACHE_DIR` | user cache dir (the image: `/data/cache`) | Transcript cache and Whisper work files (`work/<pid>-<random>/`, one folder per server process). Several servers may share it: at start-up a server removes only work folders whose process is gone or that were untouched for `YTMCP_WHISPER_TIMEOUT_MIN` + 60 minutes. |
+| `YTMCP_CACHE_DIR` | user cache dir (the image: `/data/cache`) | Transcript cache and Whisper work files (`work/<pid>-<random>/`, one folder per server process). Several stdio servers on the same host (same pid namespace) may share it: at start-up a server removes only work folders whose process is gone or that were untouched for `YTMCP_WHISPER_TIMEOUT_MIN` + 60 minutes. Do **not** share one cache dir between processes in different pid namespaces (host and container, two containers, NFS across hosts): the stale work-folder sweep judges liveness by pid and may delete the other side's in-flight download. Use separate cache dirs or volumes. |
 | `YTMCP_CACHE_MAX_MB` | `500` | Size cap of the cache (at least 1). |
 | `YTMCP_CACHE_TTL_DAYS` | `30` | Age after which cached transcripts expire (at least 1). |
+| `YTMCP_CACHE_MAX_ENTRIES` | `2000` | Most cached videos (one folder per video; at least 1). Beyond it the oldest videos are removed after the age limit, together with the size cap. |
+
+All three limits run automatically at start-up and on every cache write. To
+inspect or clean the cache by hand (also while a server runs; work folders are
+never touched):
+
+```bash
+yt-transcript-mcp cache stats      # JSON: entries, total_mb, oldest/newest age in days, cache_dir
+yt-transcript-mcp cache prune      # apply the configured limits now
+yt-transcript-mcp cache prune --older-than 7 --max-mb 100 --max-entries 500
+yt-transcript-mcp cache prune --all --dry-run   # report only; drop --dry-run to clear every transcript
+```
+
+`--older-than` (days), `--max-mb` and `--max-entries` default to the configured
+values. The command prints a JSON summary of what was (or, with `--dry-run`,
+would be) removed. It only deletes files inside the cache folder's
+`transcripts/` tree and never follows symlinks out of it. Whisper models are not
+part of this cache; see [troubleshooting](troubleshooting.md#cache-grows--disk-space).
 
 ## Docker Compose variables
 
