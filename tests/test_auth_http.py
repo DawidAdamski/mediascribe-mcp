@@ -180,3 +180,34 @@ async def test_guard_passes_lifespan_and_health() -> None:
         None,  # type: ignore[arg-type]
     )
     assert seen == ["lifespan", "http"]
+
+
+async def _guard_status(headers_: list[tuple[bytes, bytes]], origins: list[str]) -> int:
+    sent: list[dict[str, Any]] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    guard = HttpGuard(app, max_bytes=10, allowed_origins=origins)
+    await guard({"type": "http", "path": "/mcp", "headers": headers_}, receive, send)
+    return int(sent[0]["status"])
+
+
+async def test_non_ascii_content_length_400() -> None:
+    # "²" and Arabic-Indic digits pass str.isdigit() but are not a valid length.
+    for value in (b"\xb2", "²".encode(), "١٢".encode()):
+        assert await _guard_status([(b"content-length", value)], []) == 400
+
+
+async def test_origin_case_insensitive() -> None:
+    h = [(b"origin", b"HTTPS://App.Example.org")]
+    assert await _guard_status(h, ["https://app.example.ORG/"]) == 200
+    assert (
+        await _guard_status([(b"origin", b"https://evil.com")], ["https://app.example.org"]) == 403
+    )

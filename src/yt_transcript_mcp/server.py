@@ -428,7 +428,14 @@ def build_server(
     # transform_errors=False: ToolError results keep their "[code] message"
     # text as an isError result instead of becoming "Internal error: ..."
     # protocol errors (which would also echo exception text).
-    mcp.add_middleware(ErrorHandlingMiddleware(include_traceback=False, transform_errors=False))
+    mcp.add_middleware(
+        ErrorHandlingMiddleware(
+            # Our logger: its handler redacts secrets.
+            logger=logger.getChild("errors"),
+            include_traceback=False,
+            transform_errors=False,
+        )
+    )
     if http:
         mcp.add_middleware(
             SlidingWindowRateLimitingMiddleware(
@@ -579,8 +586,10 @@ def build_server(
     ) -> PlaylistIndex:
         ref = _playlist(url)
         lang = lang.lower()
-        pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit))
-        return await playlists.run_async(pm, mode, lang, progress)
+        # Shares the max_active_jobs cap with start_job coordinators.
+        with jobs.reserve():
+            pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit))
+            return await playlists.run_async(pm, mode, lang, progress)
 
     @tool(
         description=(
@@ -612,6 +621,7 @@ def build_server(
         else:
             pref = _playlist(url)
             pmode: Mode = mode or "captions"
+            jobs.check_capacity()  # refuse before fetching the list
             pm = playlists.plan(pref, pmode, limit)
 
             def playlist_job(progress: ProgressFn) -> dict[str, Any]:
@@ -770,6 +780,16 @@ def http_app(mcp: FastMCP, settings: Settings) -> HttpGuard:
     return HttpGuard(inner, settings.max_request_bytes, settings.allowed_origins)
 
 
+def http_concurrency_limit(settings: Settings) -> int:
+    """Max simultaneous HTTP connections/requests (uvicorn ``limit_concurrency``).
+
+    Bounds memory held by unauthenticated clients to about this many times
+    ``max_request_bytes`` (bodies are buffered by ``HttpGuard``); excess
+    requests get 503. Four per active job, at least 16.
+    """
+    return max(16, 4 * settings.max_active_jobs)
+
+
 def run(mcp: FastMCP, settings: Settings) -> None:
     if settings.transport == "http":
         uvicorn.run(
@@ -778,6 +798,7 @@ def run(mcp: FastMCP, settings: Settings) -> None:
             port=settings.port,
             log_config=None,
             server_header=False,
+            limit_concurrency=http_concurrency_limit(settings),
         )
     else:
         mcp.run("stdio", show_banner=False)
@@ -789,6 +810,7 @@ __all__ = [
     "build_status",
     "doctor_status",
     "http_app",
+    "http_concurrency_limit",
     "make_progress_bridge",
     "run",
 ]

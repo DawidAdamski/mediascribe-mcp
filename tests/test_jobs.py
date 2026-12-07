@@ -293,3 +293,17 @@ def test_registry_refuses_after_shutdown() -> None:
     reg.shutdown()
     with pytest.raises(BusyError):
         reg.start("transcript", lambda progress: {})
+
+
+def test_check_capacity_and_reserve_share_the_cap() -> None:
+    reg = JobRegistry(max_active=1)
+    reg.check_capacity()
+    with reg.reserve():
+        with pytest.raises(BusyError):
+            reg.check_capacity()
+        with pytest.raises(BusyError):
+            reg.start("playlist", lambda progress: {})
+    reg.check_capacity()  # slot released
+    reg.shutdown()
+    with pytest.raises(BusyError):
+        reg.check_capacity()

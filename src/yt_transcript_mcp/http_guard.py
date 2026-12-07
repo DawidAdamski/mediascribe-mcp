@@ -23,7 +23,7 @@ class HttpGuard:
     def __init__(self, app: ASGIApp, max_bytes: int, allowed_origins: list[str]) -> None:
         self.app = app
         self._max_bytes = max_bytes
-        self._origins = frozenset(o.rstrip("/") for o in allowed_origins)
+        self._origins = frozenset(o.rstrip("/").lower() for o in allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("path") == _HEALTH_PATH:
@@ -38,7 +38,7 @@ class HttpGuard:
 
         length = headers.get("content-length")
         if length is not None:
-            if not length.isdigit():
+            if not (length.isascii() and length.isdigit()):
                 await _reply(send, 400, "Invalid Content-Length")
                 return
             if int(length) > self._max_bytes:
@@ -76,7 +76,8 @@ class HttpGuard:
         await self.app(scope, replay, send)
 
     def _origin_allowed(self, origin: str) -> bool:
-        origin = origin.rstrip("/")
+        # Scheme and host are case-insensitive (RFC 6454 serialises them lower-case).
+        origin = origin.rstrip("/").lower()
         return origin in self._origins or bool(_LOCAL_ORIGIN.fullmatch(origin))
 
 

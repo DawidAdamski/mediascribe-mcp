@@ -10,13 +10,14 @@ Two layers, so a coordinator can never deadlock on its own children:
   a 25-video playlist still makes progress.
 """
 
+import contextlib
 import dataclasses
 import functools
 import itertools
 import secrets
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -155,10 +156,7 @@ class JobRegistry:
 
     def start(self, kind: JobKind, fn: Callable[[ProgressFn], dict[str, Any]]) -> str:
         with self._lock:
-            if self._closed:
-                raise BusyError("Server is shutting down")
-            if self._running >= self._max_active:
-                raise BusyError("Server is busy, try again later")
+            self._check_locked()
             job_id = secrets.token_hex(8)
             self._jobs[job_id] = JobState(
                 job_id=job_id,
@@ -186,6 +184,33 @@ class JobRegistry:
                 self._running -= 1
             raise
         return job_id
+
+    def check_capacity(self) -> None:
+        """Raise ``BusyError`` now if ``start``/``reserve`` would be refused.
+
+        Advisory (the slot is not held): lets callers refuse before slow work.
+        """
+        with self._lock:
+            self._check_locked()
+
+    @contextlib.contextmanager
+    def reserve(self) -> Iterator[None]:
+        """Hold one of the ``max_active`` slots for a coordinator that runs
+        elsewhere (e.g. a Tasks-extension playlist), sharing the cap with jobs."""
+        with self._lock:
+            self._check_locked()
+            self._running += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._running -= 1
+
+    def _check_locked(self) -> None:
+        if self._closed:
+            raise BusyError("Server is shutting down")
+        if self._running >= self._max_active:
+            raise BusyError("Server is busy, try again later")
 
     def shutdown(self) -> None:
         """Refuse new jobs. Running coordinators are daemon threads; their next

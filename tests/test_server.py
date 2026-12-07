@@ -702,3 +702,54 @@ def test_only_mcp_layer_imports_fastmcp() -> None:
                 if stripped.startswith((f"import {mod}", f"from {mod} ", f"from {mod}.")):
                     offenders.append(f"{path.name}: {stripped}")
     assert offenders == []
+
+
+async def test_start_job_playlist_busy_before_fetch(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(0), "T", 60)]
+    gate = threading.Event()
+    original = yt.fetch_captions
+
+    def slow(ref: Any, lang: str, m: VideoMeta, info: dict[str, Any]) -> CaptionResult | None:
+        gate.wait(5)
+        return original(ref, lang, m, info)
+
+    yt.fetch_captions = slow  # type: ignore[method-assign]
+    async with Client(make(tmp_path, yt, backend, store, max_active_jobs="1")) as c:
+        await c.call_tool("start_job", {"kind": "transcript", "url": URL})
+        with pytest.raises(ToolError) as exc:
+            await c.call_tool("start_job", {"kind": "playlist", "url": PL_URL})
+        assert str(exc.value).startswith("[busy]")
+        assert yt.playlist_calls == []  # refused before touching the network
+        gate.set()
+
+
+async def test_playlist_task_shares_job_cap(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(0), "T", 60)]
+    gate = threading.Event()
+    original = yt.fetch_captions
+
+    def slow(ref: Any, lang: str, m: VideoMeta, info: dict[str, Any]) -> CaptionResult | None:
+        gate.wait(5)
+        return original(ref, lang, m, info)
+
+    yt.fetch_captions = slow  # type: ignore[method-assign]
+    async with Client(make(tmp_path, yt, backend, store, max_active_jobs="1")) as c:
+        await c.call_tool("start_job", {"kind": "transcript", "url": URL})
+        with pytest.raises(ToolError) as exc:
+            await c.call_tool("transcribe_playlist", {"url": PL_URL})
+        assert str(exc.value).startswith("[busy]")
+        gate.set()
+
+
+def test_uvicorn_limit_concurrency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(server.uvicorn, "run", lambda app, **kw: seen.update(kw))
+    settings = make_settings(tmp_path, transport="http", auth_token=TOKEN, max_active_jobs="3")
+    server.run(build_server(settings, yt=FakeYT(), whisper=None), settings)  # type: ignore[arg-type]
+    assert seen["limit_concurrency"] == server.http_concurrency_limit(settings) == 16
+    big = make_settings(tmp_path, transport="http", auth_token=TOKEN, max_active_jobs="10")
+    assert server.http_concurrency_limit(big) == 40
