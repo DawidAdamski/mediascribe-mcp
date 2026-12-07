@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -47,6 +48,7 @@ _MODE_KINDS: dict[str, tuple[Kind, ...]] = {
 _TMP_PREFIX = ".tmp-"
 _WORK_RE = re.compile(r"^(\d+)-[0-9a-f]{8,}$")
 DEFAULT_STALE_AFTER_S = 3 * 3600
+DEFAULT_MAX_ENTRIES = 2000
 
 
 @dataclass
@@ -130,6 +132,7 @@ class TranscriptStore:
         max_mb: int,
         ttl_days: int,
         stale_after_s: int = DEFAULT_STALE_AFTER_S,
+        max_entries: int = DEFAULT_MAX_ENTRIES,
     ) -> None:
         self._root = root
         self._dir = root / "transcripts"
@@ -137,6 +140,7 @@ class TranscriptStore:
         self._work = self._work_root / f"{os.getpid()}-{secrets.token_hex(4)}"
         self._max_bytes = max_mb * 1024 * 1024
         self._ttl_s = ttl_days * 86400
+        self._max_entries = max_entries
         self._lock = threading.RLock()
         self._dir.mkdir(parents=True, exist_ok=True)
         self._work_root.mkdir(parents=True, exist_ok=True)
@@ -197,33 +201,15 @@ class TranscriptStore:
         return count_entries(self._root)
 
     def prune(self) -> int:
-        """Drop entries older than the TTL, then the oldest ones above the size limit."""
-        removed = 0
+        """Drop expired files, then the oldest videos and files above the entry/size limits."""
         with self._lock:
-            now = time.time()
-            alive: list[tuple[float, int, Path]] = []
-            for path in self._dir.glob("*/*"):
-                try:
-                    st = path.stat()
-                except OSError:
-                    continue
-                if now - st.st_mtime > self._ttl_s:
-                    removed += _unlink(path)
-                else:
-                    alive.append((st.st_mtime, st.st_size, path))
-            total = sum(size for _, size, _ in alive)
-            for _, size, path in sorted(alive, key=lambda item: item[0]):
-                if total <= self._max_bytes:
-                    break
-                removed += _unlink(path)
-                total -= size
-            for folder in self._dir.iterdir():
-                if folder.is_dir():
-                    try:
-                        folder.rmdir()  # only succeeds when empty
-                    except OSError:
-                        pass
-        return removed
+            result = prune_cache(
+                self._root,
+                ttl_s=self._ttl_s,
+                max_bytes=self._max_bytes,
+                max_entries=self._max_entries,
+            )
+        return result.files
 
     @staticmethod
     def _load(path: Path, ttl_s: int) -> Transcript | None:
@@ -246,6 +232,135 @@ class TranscriptStore:
             logger.warning("dropping corrupt cache entry: %s/%s", path.parent.name, path.name)
             path.unlink(missing_ok=True)
             return None
+
+
+@dataclass
+class PruneResult:
+    files: int = 0
+    videos: int = 0
+    bytes: int = 0
+
+
+def _video_dirs(root: Path) -> list[Path]:
+    """Real per-video directories under ``root/transcripts`` (symlinks are never followed)."""
+    folder = root / "transcripts"
+    if folder.is_symlink():
+        return []
+    try:
+        children = list(folder.iterdir())
+    except OSError:
+        return []
+    return [c for c in children if c.is_dir() and not c.is_symlink()]
+
+
+def _files_of(video: Path) -> list[tuple[float, int, Path]]:
+    """(mtime, size, path) of the entries directly in ``video``, measured with lstat."""
+    out: list[tuple[float, int, Path]] = []
+    try:
+        children = list(video.iterdir())
+    except OSError:
+        return out
+    for path in children:
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            continue  # not part of the layout; left alone
+        out.append((st.st_mtime, st.st_size, path))
+    return out
+
+
+def cache_stats(root: Path) -> dict[str, Any]:
+    """Read-only summary of the transcript cache (never touches ``work/``)."""
+    now = time.time()
+    videos = 0
+    total = 0
+    mtimes: list[float] = []
+    for video in _video_dirs(root):
+        files = _files_of(video)
+        if not files:
+            continue
+        videos += 1
+        total += sum(size for _, size, _ in files)
+        mtimes.append(max(m for m, _, _ in files))
+    return {
+        "cache_dir": str(root),
+        "entries": videos,
+        "total_mb": round(total / (1024 * 1024), 3),
+        "oldest_age_days": round((now - min(mtimes)) / 86400, 2) if mtimes else None,
+        "newest_age_days": round((now - max(mtimes)) / 86400, 2) if mtimes else None,
+    }
+
+
+def prune_cache(
+    root: Path,
+    *,
+    ttl_s: float | None = None,
+    max_bytes: int | None = None,
+    max_entries: int | None = None,
+    clear_all: bool = False,
+    dry_run: bool = False,
+) -> PruneResult:
+    """Prune ``root/transcripts``; ``None`` disables a limit. Only regular files
+    directly inside real per-video directories are removed (a symlink is removed
+    as a link, its target is never touched); ``work/`` is never entered."""
+    now = time.time()
+    result = PruneResult()
+    removed_videos: set[Path] = set()
+    videos: dict[Path, list[tuple[float, int, Path]]] = {}
+    for video in _video_dirs(root):
+        files = _files_of(video)
+        if files:
+            videos[video] = files
+
+    def drop(video: Path, entry: tuple[float, int, Path]) -> None:
+        _, size, path = entry
+        if dry_run or _unlink(path):
+            result.files += 1
+            result.bytes += size
+        videos[video].remove(entry)
+
+    if clear_all:
+        for video in list(videos):
+            for entry in list(videos[video]):
+                drop(video, entry)
+    else:
+        if ttl_s is not None:
+            for video in list(videos):
+                for entry in list(videos[video]):
+                    if now - entry[0] > ttl_s:
+                        drop(video, entry)
+        if max_entries is not None:
+            live = [(max(m for m, _, _ in f), v) for v, f in videos.items() if f]
+            live.sort(key=lambda item: item[0])
+            for _, video in live[: max(0, len(live) - max_entries)]:
+                for entry in list(videos[video]):
+                    drop(video, entry)
+        if max_bytes is not None:
+            rest = [(e, v) for v, f in videos.items() for e in f]
+            total = sum(e[1] for e, _ in rest)
+            for entry, video in sorted(rest, key=lambda item: item[0][0]):
+                if total <= max_bytes:
+                    break
+                drop(video, entry)
+                total -= entry[1]
+    for video, files in videos.items():
+        if not files:
+            result.videos += 1
+            removed_videos.add(video)
+            if not dry_run:
+                try:
+                    video.rmdir()  # only succeeds when empty
+                except OSError:
+                    pass
+    if not dry_run:
+        for video in _video_dirs(root):
+            try:
+                video.rmdir()
+            except OSError:
+                pass
+    return result
 
 
 def count_entries(root: Path) -> int:

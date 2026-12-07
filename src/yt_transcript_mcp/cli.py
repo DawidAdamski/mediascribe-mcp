@@ -4,12 +4,13 @@ In stdio mode stdout belongs to the MCP protocol: everything else goes to stderr
 """
 
 import argparse
+import json
 import os
 import signal
 import sys
 from types import FrameType
 
-from .config import _is_loopback, load_settings
+from .config import Settings, _is_loopback, load_settings
 from .errors import ConfigError
 from .logging_setup import configure_logging, logger
 
@@ -22,7 +23,60 @@ def _parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="run the MCP server")
     serve.add_argument("--transport", choices=["stdio", "http"], default=None)
     sub.add_parser("doctor", help="print the server status as JSON and exit")
+    cache = sub.add_parser("cache", help="inspect or clean the transcript cache")
+    cache_sub = cache.add_subparsers(dest="cache_command", required=True)
+    cache_sub.add_parser("stats", help="print cache statistics as JSON")
+    prune = cache_sub.add_parser("prune", help="remove old cached transcripts")
+    prune.add_argument("--older-than", type=_positive_float, metavar="DAYS", default=None)
+    prune.add_argument("--max-mb", type=_positive_float, metavar="N", default=None)
+    prune.add_argument("--max-entries", type=_positive_int, metavar="N", default=None)
+    prune.add_argument("--all", action="store_true", help="remove every cached transcript")
+    prune.add_argument("--dry-run", action="store_true", help="only report what would go")
     return parser
+
+
+def _positive_float(value: str) -> float:
+    number = float(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than 0")
+    return number
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _cache_command(args: argparse.Namespace, settings: Settings) -> int:
+    from .store import cache_stats, prune_cache
+
+    root = settings.cache_dir
+    if args.cache_command == "stats":
+        print(json.dumps(cache_stats(root), indent=2))
+        return 0
+    days = args.older_than if args.older_than is not None else settings.cache_ttl_days
+    max_mb = args.max_mb if args.max_mb is not None else settings.cache_max_mb
+    max_entries = args.max_entries if args.max_entries is not None else settings.cache_max_entries
+    result = prune_cache(
+        root,
+        ttl_s=days * 86400,
+        max_bytes=int(max_mb * 1024 * 1024),
+        max_entries=max_entries,
+        clear_all=args.all,
+        dry_run=args.dry_run,
+    )
+    summary = {
+        "cache_dir": str(root),
+        "dry_run": args.dry_run,
+        "all": args.all,
+        "files_removed": result.files,
+        "videos_removed": result.videos,
+        "mb_freed": round(result.bytes / (1024 * 1024), 3),
+    }
+    print(json.dumps(summary, indent=2))
+    return 0
 
 
 def _on_shutdown_signal(signum: int, frame: FrameType | None) -> None:
@@ -58,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
             settings.log_level,
             secrets=[token, remote.get_secret_value() if remote else None],
         )
+        if args.command == "cache":
+            return _cache_command(args, settings)
         # Imported late: the MCP stack is only needed once settings are valid.
         from . import server
 

@@ -249,3 +249,31 @@ def test_prune_at_init(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path, max_mb=100, ttl_days=1)
     assert not path.exists()
     assert store.count() == 0
+
+
+def _age(root: Path, vid: str, days: float) -> None:
+    stamp = time.time() - days * 86400
+    for f in (root / "transcripts" / vid).iterdir():
+        os.utime(f, (stamp, stamp))
+
+
+def test_max_entries_removes_oldest_videos(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30, max_entries=2)
+    ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+    for i, vid in enumerate(ids):
+        store.put(make(video_id=vid))
+        _age(tmp_path, vid, 10 - i)
+    store.prune()
+    assert not (tmp_path / "transcripts" / ids[0]).exists()
+    assert (tmp_path / "transcripts" / ids[1]).exists()
+    assert (tmp_path / "transcripts" / ids[2]).exists()
+
+
+def test_max_entries_removes_whole_video(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30, max_entries=1)
+    store.put(make(video_id="aaaaaaaaaaa"))
+    store.put(make(video_id="aaaaaaaaaaa", language="de"))
+    _age(tmp_path, "aaaaaaaaaaa", 5)
+    store.put(make(video_id="bbbbbbbbbbb"))
+    assert not (tmp_path / "transcripts" / "aaaaaaaaaaa").exists()
+    assert store.count() == 1

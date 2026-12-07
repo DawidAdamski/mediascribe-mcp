@@ -90,6 +90,7 @@ class Settings(BaseSettings):
     )
     cache_max_mb: int = Field(default=500, ge=1)
     cache_ttl_days: int = Field(default=30, ge=1)
+    cache_max_entries: int = Field(default=2000, ge=1)
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     in_container: bool = False
 

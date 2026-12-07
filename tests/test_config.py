@@ -47,6 +47,7 @@ def test_defaults() -> None:
     assert s.cache_dir == Path(platformdirs.user_cache_dir("yt-transcript-mcp"))
     assert s.cache_max_mb == 500
     assert s.cache_ttl_days == 30
+    assert s.cache_max_entries == 2000
     assert s.log_level == "info"
     assert s.in_container is False
 

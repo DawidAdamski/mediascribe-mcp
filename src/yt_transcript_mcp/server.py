@@ -437,6 +437,7 @@ def build_server(
             settings.cache_dir,
             settings.cache_max_mb,
             settings.cache_ttl_days,
+            max_entries=settings.cache_max_entries,
             stale_after_s=(settings.whisper_timeout_min + WORK_DIR_MARGIN_MIN) * 60,
         )
     )
