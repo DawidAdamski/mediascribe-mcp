@@ -271,7 +271,7 @@ def build_status(
 
 
 def doctor_status(settings: Settings) -> StatusResult:
-    """Status for ``yt-transcript-mcp doctor``: read-only, no running server needed."""
+    """Status for ``mediascribe doctor``: read-only, no running server needed."""
     backend = select_backend(settings)
     return build_status(
         settings, backend.name if backend else None, count_entries(settings.cache_dir)
@@ -383,7 +383,7 @@ def _entries_duration(entries: list[PlaylistEntry]) -> int:
 @functools.cache
 def _skill_body(name: str) -> str:
     """A bundled skill's ``SKILL.md`` without its YAML frontmatter."""
-    text = (files("yt_transcript_mcp") / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    text = (files("mediascribe_mcp") / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     return _FRONTMATTER_RE.sub("", text, count=1).strip()
 
 
@@ -395,7 +395,7 @@ def _skill_prompt(name: str, url: str, request: str, *extra: str) -> str:
 def _add_skills(mcp: FastMCP) -> None:
     """Serve the bundled skills (SEP-2640) plus an MCP prompt fallback for each."""
     # The provider reads the folders once, here, so a temporary path is enough.
-    with as_file(files("yt_transcript_mcp") / "skills") as path:
+    with as_file(files("mediascribe_mcp") / "skills") as path:
         mcp.add_provider(SkillsDirectoryProvider(path))
 
     @mcp.prompt(
@@ -462,7 +462,7 @@ def build_server(
         auth = SingleTokenVerifier([settings.auth_token.get_secret_value()])
 
     mcp = FastMCP(
-        "yt-transcript",
+        "mediascribe",
         instructions=INSTRUCTIONS,
         version=__version__,
         auth=auth,
@@ -472,7 +472,7 @@ def build_server(
     mcp.add_extension(
         TasksExtension(
             # Own in-memory queue per server instance (never shared by name).
-            name=f"ytmcp-{secrets.token_hex(6)}",
+            name=f"mediascribe-{secrets.token_hex(6)}",
             url="memory://",
             concurrency=settings.max_active_jobs,
             execution_ttl=TASK_RESULT_TTL,

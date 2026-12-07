@@ -66,7 +66,7 @@ def _run_faster(req: dict[str, Any], language: str | None) -> dict[str, Any]:
     }
 
 
-TEST_HOOK_ENV = "YTMCP_WHISPER_WORKER_TEST_HOOK"
+TEST_HOOK_ENV = "MEDIASCRIBE_WHISPER_WORKER_TEST_HOOK"
 
 
 def _run_fake(req: dict[str, Any], language: str | None) -> dict[str, Any]:
@@ -128,7 +128,7 @@ def start_parent_watchdog(poll_s: float = PARENT_POLL_S) -> threading.Thread:
     thread = threading.Thread(
         target=_watch_parent,
         args=(os.getppid(), poll_s),
-        name="ytmcp-parent-watchdog",
+        name="mediascribe-parent-watchdog",
         daemon=True,
     )
     thread.start()

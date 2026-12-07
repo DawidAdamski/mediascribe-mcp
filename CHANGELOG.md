@@ -2,8 +2,11 @@
 
 ## [0.1.0]
 
-First public release: MCP server for YouTube transcripts (captions first, Whisper
-fallback), stdio and authenticated HTTP transports, bundled skills, hardened container image.
+First public release of `mediascribe-mcp`: MCP server for transcribing media,
+YouTube videos and playlists (captions first, Whisper fallback) and local audio/video
+files over stdio; stdio and authenticated HTTP transports, bundled skills, hardened
+container image. Developed as `yt-transcript-mcp` and renamed before release because it
+covers more sources than YouTube (CLI `mediascribe`, settings prefix `MEDIASCRIBE_`).
 
 Highlights:
 

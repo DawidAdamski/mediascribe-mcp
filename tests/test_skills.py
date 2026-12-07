@@ -13,13 +13,13 @@ from fastmcp.skills import SkillsClientExtension
 from pydantic import BaseModel
 from test_server import FakeBackend, FakeYT, make_settings
 
-from yt_transcript_mcp import models
-from yt_transcript_mcp.server import _skill_body, build_server
-from yt_transcript_mcp.store import TranscriptStore
+from mediascribe_mcp import models
+from mediascribe_mcp.server import _skill_body, build_server
+from mediascribe_mcp.store import TranscriptStore
 
 SKILLS = ("youtube-video", "youtube-playlist-synthesis", "youtube-playlist-per-video")
 SKILL_URIS = {f"skill://{name}/SKILL.md" for name in SKILLS}
-SKILLS_DIR = Path(str(files("yt_transcript_mcp") / "skills"))
+SKILLS_DIR = Path(str(files("mediascribe_mcp") / "skills"))
 
 # Standalone backticked identifiers that are tool parameters (e.g. "a higher `limit`").
 # Arguments inside a call such as `get_transcript(url=..., offset=...)` are checked

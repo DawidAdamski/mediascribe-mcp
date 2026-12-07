@@ -6,10 +6,10 @@ from typing import Any
 
 import httpx
 
-from yt_transcript_mcp.auth import SingleTokenVerifier
-from yt_transcript_mcp.config import load_settings
-from yt_transcript_mcp.http_guard import HttpGuard
-from yt_transcript_mcp.server import build_server, http_app
+from mediascribe_mcp.auth import SingleTokenVerifier
+from mediascribe_mcp.config import load_settings
+from mediascribe_mcp.http_guard import HttpGuard
+from mediascribe_mcp.server import build_server, http_app
 
 TOKEN = "s" * 40
 ACCEPT = "application/json, text/event-stream"
@@ -56,12 +56,12 @@ def body(resp: httpx.Response) -> dict[str, Any]:
 async def serve(tmp_path: Path, **env: str) -> AsyncIterator[httpx.AsyncClient]:
     # Entered inside each test: the app lifespan must start and stop in one task.
     base = {
-        "YTMCP_CACHE_DIR": str(tmp_path / "cache"),
-        "YTMCP_WHISPER_BACKEND": "off",
-        "YTMCP_TRANSPORT": "http",
-        "YTMCP_AUTH_TOKEN": TOKEN,
+        "MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"),
+        "MEDIASCRIBE_WHISPER_BACKEND": "off",
+        "MEDIASCRIBE_TRANSPORT": "http",
+        "MEDIASCRIBE_AUTH_TOKEN": TOKEN,
     }
-    base.update({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    base.update({f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
     settings = load_settings(env=base)
     app = http_app(build_server(settings), settings)
     inner: Any = app.app
@@ -93,7 +93,7 @@ async def test_valid_bearer_lists_tools(tmp_path: Path) -> None:
     async with serve(tmp_path) as client:
         r = await client.post("/mcp", json=INIT, headers=headers())
         assert r.status_code == 200
-        assert body(r)["result"]["serverInfo"]["name"] == "yt-transcript"
+        assert body(r)["result"]["serverInfo"]["name"] == "mediascribe"
         r = await client.post(
             "/mcp",
             json=rpc("tools/list", 2),

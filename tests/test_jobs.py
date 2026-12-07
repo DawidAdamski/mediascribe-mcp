@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from yt_transcript_mcp.errors import BusyError, NotAvailableError, UserFacingError
-from yt_transcript_mcp.jobs import JobRegistry, JobState, ProgressFn, WorkQueue
+from mediascribe_mcp.errors import BusyError, NotAvailableError, UserFacingError
+from mediascribe_mcp.jobs import JobRegistry, JobState, ProgressFn, WorkQueue
 
 WAIT = 5.0
 
@@ -86,7 +86,7 @@ def test_concurrency_limit(queue: WorkQueue) -> None:
 
 def test_leaf_runs_in_pool_thread(queue: WorkQueue) -> None:
     name = queue.run("k", lambda: threading.current_thread().name).result(timeout=WAIT)
-    assert name.startswith("ytmcp-leaf")
+    assert name.startswith("mediascribe-leaf")
 
 
 def test_user_error_propagates_to_all_awaiters(queue: WorkQueue) -> None:
@@ -177,7 +177,7 @@ def test_coordinator_outside_pool(queue: WorkQueue) -> None:
     assert st.result == {"videos": 25}
     assert st.progress == "25/25"
     assert st.finished is not None
-    assert all(n.startswith("ytmcp-leaf") for n in leaf_threads)
+    assert all(n.startswith("mediascribe-leaf") for n in leaf_threads)
 
 
 def test_progress_visible_while_running() -> None:
@@ -230,7 +230,7 @@ def test_internal_error_masked(caplog: pytest.LogCaptureFixture) -> None:
     def fn(progress: ProgressFn) -> dict[str, Any]:
         raise ValueError("/secret/path")
 
-    with caplog.at_level("ERROR", logger="yt_transcript_mcp"):
+    with caplog.at_level("ERROR", logger="mediascribe_mcp"):
         st = wait_finished(reg, reg.start("transcript", fn))
     assert st.status == "error"
     assert st.error == "Internal error"
@@ -278,7 +278,7 @@ def test_unknown_job() -> None:
 
 
 def test_run_after_shutdown_is_user_facing() -> None:
-    from yt_transcript_mcp.errors import BusyError
+    from mediascribe_mcp.errors import BusyError
 
     q = WorkQueue(1)
     q.shutdown()
@@ -287,7 +287,7 @@ def test_run_after_shutdown_is_user_facing() -> None:
 
 
 def test_registry_refuses_after_shutdown() -> None:
-    from yt_transcript_mcp.errors import BusyError
+    from mediascribe_mcp.errors import BusyError
 
     reg = JobRegistry(max_active=2)
     reg.shutdown()
@@ -333,8 +333,8 @@ def test_backlog_cap_validation() -> None:
 
 
 def test_leaf_queue_limit() -> None:
-    from yt_transcript_mcp.config import load_settings
-    from yt_transcript_mcp.server import leaf_queue_limit
+    from mediascribe_mcp.config import load_settings
+    from mediascribe_mcp.server import leaf_queue_limit
 
-    s = load_settings({"YTMCP_MAX_ACTIVE_JOBS": "10", "YTMCP_MAX_CONCURRENT_JOBS": "2"})
+    s = load_settings({"MEDIASCRIBE_MAX_ACTIVE_JOBS": "10", "MEDIASCRIBE_MAX_CONCURRENT_JOBS": "2"})
     assert leaf_queue_limit(s) == 18

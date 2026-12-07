@@ -3,7 +3,7 @@
 #
 # Why so many entries: most scenarios call fixture tools/prompts/resources that only the
 # suite's own "everything" reference server provides (test_simple_text, test_image_content,
-# test://static-text, test_simple_prompt, ...). yt-transcript-mcp is a domain server with
+# test://static-text, test_simple_prompt, ...). mediascribe-mcp is a domain server with
 # eight transcript tools and no prompts/resources of that shape, so those scenarios cannot
 # pass by design. They are suite/fixture mismatches, not server bugs.
 # A scenario that starts passing makes the suite exit 1 (stale entry): remove it then.

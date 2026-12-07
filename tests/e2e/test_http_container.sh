@@ -6,15 +6,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Isolated from any real deployment: dedicated compose project (own volumes) and a
 # throwaway secrets directory; docker/secrets is never touched.
-PROJECT="ytmcp-e2e"
+PROJECT="mediascribe-e2e"
 SECRETS_DIR="$(mktemp -d)"
 chmod 0700 "$SECRETS_DIR"
-export YTMCP_SECRETS_DIR="$SECRETS_DIR"
+export MEDIASCRIBE_SECRETS_DIR="$SECRETS_DIR"
 TOKEN_FILE="$SECRETS_DIR/auth_token"
 COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/docker/compose.yaml")
-# Host port is overridable when 8000 is taken (compose reads YTMCP_HOST_PORT).
-export YTMCP_HOST_PORT="${YTMCP_HOST_PORT:-8000}"
-URL="http://127.0.0.1:$YTMCP_HOST_PORT"
+# Host port is overridable when 8000 is taken (compose reads MEDIASCRIBE_HOST_PORT).
+export MEDIASCRIBE_HOST_PORT="${MEDIASCRIBE_HOST_PORT:-8000}"
+URL="http://127.0.0.1:$MEDIASCRIBE_HOST_PORT"
 # Podman builds OCI images by default, which drop HEALTHCHECK; Docker ignores this variable.
 export BUILDAH_FORMAT=docker
 ACCEPT="Accept: application/json, text/event-stream"
@@ -37,7 +37,7 @@ mcp_post() { # mcp_post <json> [extra curl args...] -> prints body, then status 
 }
 
 cd "$ROOT"
-docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
+docker build -t mediascribe-mcp:local -f docker/Dockerfile .
 
 umask 077
 openssl rand -hex 32 > "$TOKEN_FILE"
@@ -48,7 +48,7 @@ TOKEN="$(cat "$TOKEN_FILE")"
 
 # Wait for healthy (max 60 s). Docker reports .State.Health, Podman .State.Healthcheck;
 # poll /health directly only when inspect reports nothing.
-CID="$("${COMPOSE[@]}" ps -q yt-transcript-mcp)"
+CID="$("${COMPOSE[@]}" ps -q mediascribe)"
 healthy=1
 for _ in $(seq 1 30); do
   st="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else if .State.Healthcheck}}{{.State.Healthcheck.Status}}{{end}}' "$CID" 2>/dev/null || true)"
@@ -78,13 +78,13 @@ check "tools/list has get_transcript and hides transcribe_file (HTTP $code)" "$r
 
 # (c) runs as UID 10001
 rc=0
-uid="$("${COMPOSE[@]}" exec -T yt-transcript-mcp id -u 2>/dev/null | tr -d '\r\n')" || uid=""
+uid="$("${COMPOSE[@]}" exec -T mediascribe id -u 2>/dev/null | tr -d '\r\n')" || uid=""
 [ "$uid" = "10001" ] || rc=1
 check "runs as UID 10001 (got '${uid:-exec failed}')" "$rc"
 
 # (d) read-only root filesystem. Each check first proves exec works (container alive), then
 # requires the touch itself to fail with "Read-only file system".
-in_ct() { "${COMPOSE[@]}" exec -T yt-transcript-mcp "$@"; }
+in_ct() { "${COMPOSE[@]}" exec -T mediascribe "$@"; }
 expect_readonly() { # expect_readonly <path> <description>
   local msg rc=0
   if ! in_ct true >/dev/null 2>&1; then check "$2 (exec failed)" 1; return; fi

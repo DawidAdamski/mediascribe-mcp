@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `server_status` (or `yt-transcript-mcp doctor`): it shows the version,
+Start with `server_status` (or `mediascribe doctor`): it shows the version,
 `ffmpeg`, `yt_dlp_version`, the Whisper backend, `whisper_warning`, whether
 cookies are set and the active limits.
 
@@ -26,7 +26,7 @@ yt-dlp && uv sync`. Check `yt_dlp_version` in the status.
 YouTube hides some audio and video formats behind JavaScript challenges, and
 yt-dlp needs a JavaScript runtime (Deno) to solve them. Without one it logs
 "No supported JavaScript runtime could be found ... some formats may be
-missing" (visible with `YTMCP_LOG_LEVEL=debug`) and Whisper downloads can fail
+missing" (visible with `MEDIASCRIBE_LOG_LEVEL=debug`) and Whisper downloads can fail
 or get a worse format. The project depends on `yt-dlp[default,deno]`, which
 installs a Deno binary next to the Python interpreter (`.venv/bin/deno`) and
 the challenge solver (`yt-dlp-ejs`); the Docker images get both from `uv.lock`.
@@ -40,8 +40,8 @@ permissions.
 `server_status.whisper_warning` reads "No Whisper backend: videos without
 captions cannot be transcribed". Captions still work. Install an engine
 (`--extra mlx` on Apple Silicon, `--extra faster` elsewhere; the Docker image
-has `faster`) or set `YTMCP_WHISPER_REMOTE_URL`. An explicit
-`YTMCP_WHISPER_BACKEND=mlx` or `faster` without the package stops the server at
+has `faster`) or set `MEDIASCRIBE_WHISPER_REMOTE_URL`. An explicit
+`MEDIASCRIBE_WHISPER_BACKEND=mlx` or `faster` without the package stops the server at
 start-up. Remember that Docker on a Mac uses the CPU.
 
 ## Transcripts are cut off (pagination)
@@ -54,9 +54,9 @@ Long transcripts come in pages. When `has_more` is true, call again with
 - `401` - missing or wrong bearer token. Check the `Authorization: Bearer ...`
   header and that the token matches the secret the server started with.
 - `403` - the `Origin` header is not allowed. Add the origin to
-  `YTMCP_ALLOWED_ORIGINS` (browser-based clients only).
-- `413` - request body larger than `YTMCP_MAX_REQUEST_BYTES`.
-- A rate-limit error from the MCP layer - more than `YTMCP_RATE_LIMIT_PER_MIN`
+  `MEDIASCRIBE_ALLOWED_ORIGINS` (browser-based clients only).
+- `413` - request body larger than `MEDIASCRIBE_MAX_REQUEST_BYTES`.
+- A rate-limit error from the MCP layer - more than `MEDIASCRIBE_RATE_LIMIT_PER_MIN`
   authenticated requests in a minute.
 - `503` - too many simultaneous connections.
 
@@ -64,37 +64,37 @@ Long transcripts come in pages. When `has_more` is true, call again with
 
 YouTube blocks many data-centre and VPN addresses. Run the server from a
 residential connection, or export cookies of a **separate** Google account in
-Netscape format, mount the file as a secret and set `YTMCP_YTDLP_COOKIES_FILE`
+Netscape format, mount the file as a secret and set `MEDIASCRIBE_YTDLP_COOKIES_FILE`
 (see the commented lines in `docker/compose.yaml`). Read the cookie warning in
 [security.md](security.md) first. Age-restricted, members-only and private videos
 need cookies of an account that may watch them.
 
 ## `[busy]` errors
 
-Either `YTMCP_MAX_ACTIVE_JOBS` playlist runs or `start_job` jobs are already
-running, or the Whisper queue is full (`YTMCP_MAX_ACTIVE_JOBS + 4 x
-YTMCP_MAX_CONCURRENT_JOBS` runs queued or running). Wait for one to finish or
+Either `MEDIASCRIBE_MAX_ACTIVE_JOBS` playlist runs or `start_job` jobs are already
+running, or the Whisper queue is full (`MEDIASCRIBE_MAX_ACTIVE_JOBS + 4 x
+MEDIASCRIBE_MAX_CONCURRENT_JOBS` runs queued or running). Wait for one to finish or
 raise the limits. Videos with captions never wait for the Whisper queue.
 
 ## `[limit_exceeded]` "Playlist may need up to N min ..."
 
-The Whisper time budget of a playlist run (`YTMCP_PLAYLIST_MAX_WHISPER_MIN`)
+The Whisper time budget of a playlist run (`MEDIASCRIBE_PLAYLIST_MAX_WHISPER_MIN`)
 would be exceeded. Use `mode="captions"`, a smaller `limit`, or raise the budget.
 
 ## Cache grows / disk space
 
-The transcript cache is bounded by `YTMCP_CACHE_TTL_DAYS` (30), `YTMCP_CACHE_MAX_MB`
-(500) and `YTMCP_CACHE_MAX_ENTRIES` (2000), applied at start-up and on every
+The transcript cache is bounded by `MEDIASCRIBE_CACHE_TTL_DAYS` (30), `MEDIASCRIBE_CACHE_MAX_MB`
+(500) and `MEDIASCRIBE_CACHE_MAX_ENTRIES` (2000), applied at start-up and on every
 write. To look or clean up now:
 
 ```bash
-yt-transcript-mcp cache stats
-yt-transcript-mcp cache prune --dry-run      # what the configured limits would remove
-yt-transcript-mcp cache prune                # do it
-yt-transcript-mcp cache prune --all          # clear every cached transcript
+mediascribe cache stats
+mediascribe cache prune --dry-run      # what the configured limits would remove
+mediascribe cache prune                # do it
+mediascribe cache prune --all          # clear every cached transcript
 ```
 
-In Docker: `docker exec <container> yt-transcript-mcp cache stats`. See
+In Docker: `docker exec <container> mediascribe cache stats`. See
 [configuration](configuration.md#cache) for the flags. Work folders of running
 servers are never touched.
 
@@ -106,6 +106,6 @@ while no server is using it. A deleted model is downloaded again on next use.
 
 ## Notes are not saved
 
-`notes_enabled: false` means `YTMCP_NOTES_DIR` is unset. In Docker the mounted
+`notes_enabled: false` means `MEDIASCRIBE_NOTES_DIR` is unset. In Docker the mounted
 host folder must be writable by UID 10001. Fetch the transcripts with
 `get_transcript` before calling `export_note`.

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from yt_transcript_mcp.errors import InvalidUrlError
-from yt_transcript_mcp.store import (
+from mediascribe_mcp.errors import InvalidUrlError
+from mediascribe_mcp.store import (
     TRANSCRIPT_ID_RE,
     Transcript,
     TranscriptStore,

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from yt_transcript_mcp import cli
+from mediascribe_mcp import cli
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 
@@ -13,9 +13,9 @@ A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 @pytest.fixture(autouse=True)
 def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in list(os.environ):
-        if key.startswith("YTMCP_"):
+        if key.startswith("MEDIASCRIBE_"):
             monkeypatch.delenv(key)
-    monkeypatch.setenv("YTMCP_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("MEDIASCRIBE_CACHE_DIR", str(tmp_path / "cache"))
 
 
 def seed(tmp_path: Path, vid: str, age_days: float, size: int = 100) -> Path:

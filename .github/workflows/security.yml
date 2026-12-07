@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build image
-        run: docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
+        run: docker build -t mediascribe-mcp:local -f docker/Dockerfile .
       - name: Restore vulnerability database cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -41,7 +41,7 @@ jobs:
       - name: Vulnerabilities (HIGH, CRITICAL, fixed only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: yt-transcript-mcp:local
+          image-ref: mediascribe-mcp:local
           version: v0.77.0
           cache: "false"
           cache-dir: .cache/trivy
@@ -53,7 +53,7 @@ jobs:
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: yt-transcript-mcp:local
+          image-ref: mediascribe-mcp:local
           version: v0.77.0
           skip-setup-trivy: "true"
           cache-dir: .cache/trivy
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: yt-transcript-mcp:local
+          image-ref: mediascribe-mcp:local
           version: v0.77.0
           skip-setup-trivy: "true"
           cache-dir: .cache/trivy

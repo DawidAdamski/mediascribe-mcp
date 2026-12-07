@@ -236,7 +236,9 @@ class TranscriptService:
         Whisper timeout (``whisper_timeout_min``) bounds the job.
         """
         if not self._settings.media_dirs:
-            raise FeatureDisabledError("Local file transcription is disabled (YTMCP_MEDIA_DIRS)")
+            raise FeatureDisabledError(
+                "Local file transcription is disabled (MEDIASCRIBE_MEDIA_DIRS)"
+            )
         whisper = self._whisper
         if whisper is None:
             raise FeatureDisabledError("Whisper transcription is disabled on this server")

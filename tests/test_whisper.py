@@ -9,17 +9,17 @@ from pathlib import Path
 import httpx
 import pytest
 
-from yt_transcript_mcp import whisper
-from yt_transcript_mcp.config import load_settings
-from yt_transcript_mcp.errors import ConfigError, NotAvailableError, TimeoutExceededError
-from yt_transcript_mcp.whisper import local as local_mod
-from yt_transcript_mcp.whisper import worker
-from yt_transcript_mcp.whisper.local import LocalBackend
-from yt_transcript_mcp.whisper.remote import RemoteBackend, compress_opus
+from mediascribe_mcp import whisper
+from mediascribe_mcp.config import load_settings
+from mediascribe_mcp.errors import ConfigError, NotAvailableError, TimeoutExceededError
+from mediascribe_mcp.whisper import local as local_mod
+from mediascribe_mcp.whisper import worker
+from mediascribe_mcp.whisper.local import LocalBackend
+from mediascribe_mcp.whisper.remote import RemoteBackend, compress_opus
 
 
 def _settings(**env: str):
-    return load_settings({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    return load_settings({f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
 
 
 def _only(monkeypatch: pytest.MonkeyPatch, *available: str) -> None:
@@ -273,7 +273,7 @@ def test_timeout_kills_grandchild(tmp_path: Path) -> None:
 def test_real_worker_entry_survives_fd1_noise(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(worker.TEST_HOOK_ENV, "1")
     proc = subprocess.run(
-        [sys.executable, "-m", "yt_transcript_mcp.whisper.worker"],
+        [sys.executable, "-m", "mediascribe_mcp.whisper.worker"],
         input=json.dumps({"engine": "fake", "lang": "pl", "audio": "x"}),
         capture_output=True,
         text=True,
@@ -344,7 +344,7 @@ def test_worker_exits_when_server_dies(tmp_path: Path) -> None:
     pidfile = tmp_path / "worker.pid"
     parent_code = (
         "import subprocess, sys, time\n"
-        "p = subprocess.Popen([sys.executable, '-m', 'yt_transcript_mcp.whisper.worker'],\n"
+        "p = subprocess.Popen([sys.executable, '-m', 'mediascribe_mcp.whisper.worker'],\n"
         f"    stdin={read_fd}, pass_fds=({read_fd},), start_new_session=True)\n"
         f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
         "time.sleep(60)\n"
@@ -401,8 +401,8 @@ def test_sigterm_handler_kills_subprocess_groups(tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     code = (
         "import subprocess, sys, threading, time\n"
-        "from yt_transcript_mcp import cli\n"
-        "from yt_transcript_mcp.whisper.local import communicate_or_kill\n"
+        "from mediascribe_mcp import cli\n"
+        "from mediascribe_mcp.whisper.local import communicate_or_kill\n"
         "cli.install_signal_handlers()\n"
         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
         "    stdout=subprocess.PIPE, start_new_session=True)\n"
@@ -441,7 +441,7 @@ def test_sigterm_handler_kills_subprocess_groups(tmp_path: Path) -> None:
     ],
 )
 def test_remote_language_code(reported: object, requested: str, expected: str) -> None:
-    from yt_transcript_mcp.whisper.remote import language_code
+    from mediascribe_mcp.whisper.remote import language_code
 
     assert language_code(reported, requested) == expected
 

@@ -1,11 +1,12 @@
-# yt-transcript-mcp
+# mediascribe-mcp
 
-An MCP server that fetches YouTube transcripts for AI assistants. It reads the
-captions first and falls back to local or remote Whisper transcription when a
-video has none. It runs as a hardened Docker container behind a bearer token
-(preferred), or natively over HTTP or stdio, and bundles three skills for
-summarising a video or a whole playlist and saving notes to a Markdown folder
-(for example an Obsidian vault).
+A self-hostable MCP server for transcribing media for AI assistants: YouTube
+videos and playlists today, local audio/video files over stdio, with more sources
+planned. For YouTube it reads the captions first and falls back to local or remote
+Whisper transcription when a video has none. It runs as a hardened Docker container
+behind a bearer token (preferred), or natively over HTTP or stdio, and bundles three
+skills for summarising a video or a whole playlist and saving notes to a Markdown
+folder (for example an Obsidian vault).
 
 ## Quick start (Docker, HTTP)
 
@@ -14,8 +15,8 @@ container is read-only, runs as a non-root user without capabilities and listens
 only on `127.0.0.1` of the host.
 
 ```bash
-git clone https://github.com/<owner>/yt-transcript-mcp
-cd yt-transcript-mcp
+git clone https://github.com/<owner>/mediascribe-mcp
+cd mediascribe-mcp
 
 # 1. Create the token secret (32-256 printable characters).
 mkdir -p -m 0700 docker/secrets
@@ -29,17 +30,17 @@ docker compose -f docker/compose.yaml up -d --build
 curl http://127.0.0.1:8000/health        # {"ok":true}
 
 # 4. Register with Claude Code (the MCP endpoint is /mcp).
-claude mcp add --transport http yt http://127.0.0.1:8000/mcp \
+claude mcp add --transport http mediascribe http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $(cat docker/secrets/auth_token)"
 ```
 
 To reach the server from other machines, put a reverse proxy with TLS in front of
 it and use its address instead, for example
-`claude mcp add --transport http yt https://yt.example.com/mcp --header "Authorization: Bearer <token>"`.
+`claude mcp add --transport http mediascribe https://mediascribe.example.com/mcp --header "Authorization: Bearer <token>"`.
 The server itself speaks plain HTTP and does not terminate TLS; see
 [docs/security.md](docs/security.md) for a Caddy example.
 
-To save notes, uncomment `YTMCP_NOTES_DIR` and the notes volume in
+To save notes, uncomment `MEDIASCRIBE_NOTES_DIR` and the notes volume in
 `docker/compose.yaml` (mount e.g. `/path/to/notes`). Every setting is listed in
 [docs/configuration.md](docs/configuration.md).
 
@@ -53,7 +54,7 @@ To save notes, uncomment `YTMCP_NOTES_DIR` and the notes volume in
   on the CPU there (the `faster` backend, `int8`). It works, but long videos
   without captions are slow. Most videos have captions and never need Whisper.
 - **Fast Whisper on a Mac:** run the server natively (below) to use the `mlx`
-  backend on Metal, or point `YTMCP_WHISPER_REMOTE_URL` at an
+  backend on Metal, or point `MEDIASCRIBE_WHISPER_REMOTE_URL` at an
   OpenAI-compatible transcription endpoint.
 
 ## Alternatives
@@ -61,19 +62,19 @@ To save notes, uncomment `YTMCP_NOTES_DIR` and the notes volume in
 **Native HTTP on a Mac (keeps Metal):**
 
 ```bash
-export YTMCP_AUTH_TOKEN_FILE=/path/to/auth_token
-uv run --extra mlx yt-transcript-mcp serve --transport http
+export MEDIASCRIBE_AUTH_TOKEN_FILE=/path/to/auth_token
+uv run --extra mlx mediascribe serve --transport http
 ```
 
 **stdio (one user, one machine, no token).** The package is not on PyPI yet, so `uvx` is not an option; run from a checkout with an absolute path:
 
 ```bash
 # with Metal Whisper on Apple Silicon:
-claude mcp add yt -- uv run --directory /path/to/yt-transcript-mcp --extra mlx yt-transcript-mcp serve
+claude mcp add mediascribe -- uv run --directory /path/to/mediascribe-mcp --extra mlx mediascribe serve
 ```
 
 Over stdio, local audio/video files can be transcribed from the folders listed in
-`YTMCP_MEDIA_DIRS`. `yt-transcript-mcp doctor` prints the server status as JSON.
+`MEDIASCRIBE_MEDIA_DIRS`. `mediascribe doctor` prints the server status as JSON.
 More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md).
 
 ## Tools
@@ -86,7 +87,7 @@ More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md)
 | `transcribe_playlist` | Caches the transcripts of a playlist, returns an index |
 | `start_job` / `job_status` | Background jobs for clients without background tasks |
 | `export_note` | Markdown note from cached transcripts plus a summary |
-| `transcribe_file` | Local audio/video via Whisper (stdio, with `YTMCP_MEDIA_DIRS` only) |
+| `transcribe_file` | Local audio/video via Whisper (stdio, with `MEDIASCRIBE_MEDIA_DIRS` only) |
 | `server_status` | Version, Whisper backend, limits, cache size |
 
 Cached transcripts are also exposed as `transcript://{video_id}.md` resources.
@@ -106,7 +107,7 @@ Clients without Skills support get the same instructions as MCP prompts
 
 - **Server IPs are often blocked.** From a data-centre or hosting IP YouTube
   frequently answers "confirm you are not a bot". Run the server from a home or
-  office connection, or provide cookies (`YTMCP_YTDLP_COOKIES_FILE`). Cookies give
+  office connection, or provide cookies (`MEDIASCRIBE_YTDLP_COOKIES_FILE`). Cookies give
   access to the Google account they came from; use a separate account. See
   [docs/security.md](docs/security.md) and [docs/troubleshooting.md](docs/troubleshooting.md).
 - **Copyright.** Transcripts are copyrighted material of the video's authors.

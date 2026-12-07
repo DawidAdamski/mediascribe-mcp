@@ -15,7 +15,7 @@ from ..errors import NotAvailableError, TimeoutExceededError
 from ..logging_setup import logger
 from .base import WhisperResult
 
-WORKER_CMD = (sys.executable, "-m", "yt_transcript_mcp.whisper.worker")
+WORKER_CMD = (sys.executable, "-m", "mediascribe_mcp.whisper.worker")
 
 # Subprocesses currently inside communicate_or_kill (Whisper worker, ffmpeg,
 # ffprobe), so a signal handler can kill their process groups on shutdown.
@@ -84,7 +84,7 @@ def parse_segments(items: list[dict[str, Any]]) -> list[Segment]:
 
 
 class LocalBackend:
-    """Transcribes through `python -m yt_transcript_mcp.whisper.worker`.
+    """Transcribes through `python -m mediascribe_mcp.whisper.worker`.
 
     `cmd` overrides the worker command (tests, custom launchers); it must read the
     JSON request on stdin and print one JSON result on stdout.

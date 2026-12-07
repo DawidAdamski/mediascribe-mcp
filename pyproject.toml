@@ -1,7 +1,7 @@
 [project]
-name = "yt-transcript-mcp"
+name = "mediascribe-mcp"
 version = "0.1.0"
-description = "MCP server that fetches and transcribes YouTube video transcripts."
+description = "Self-hostable MCP server for transcribing media: YouTube videos and playlists, local audio/video files."
 readme = "README.md"
 authors = [{ name = "RedPulse" }]
 license = "Apache-2.0"
@@ -27,7 +27,7 @@ faster = ["faster-whisper>=1.1.0"]
 Homepage = "https://redpulse.tech"
 
 [project.scripts]
-yt-transcript-mcp = "yt_transcript_mcp.cli:main"
+mediascribe = "mediascribe_mcp.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]

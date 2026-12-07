@@ -62,7 +62,7 @@ def load_template(path: Path | None) -> jinja2.Template:
     try:
         if path is None:
             source = (
-                resources.files("yt_transcript_mcp")
+                resources.files("mediascribe_mcp")
                 .joinpath("templates/default.md.j2")
                 .read_text(encoding="utf-8")
             )

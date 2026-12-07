@@ -1,4 +1,4 @@
-"""Command line: ``yt-transcript-mcp serve [--transport stdio|http]`` and ``doctor``.
+"""Command line: ``mediascribe serve [--transport stdio|http]`` and ``doctor``.
 
 In stdio mode stdout belongs to the MCP protocol: everything else goes to stderr.
 """
@@ -17,7 +17,7 @@ from .logging_setup import configure_logging, logger
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="yt-transcript-mcp", description="MCP server for YouTube transcripts."
+        prog="mediascribe", description="MCP server for transcribing media (YouTube, local files)."
     )
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="run the MCP server")
@@ -59,7 +59,7 @@ def _cache_command(args: argparse.Namespace, settings: Settings) -> int:
     if args.all and foreign_entries(root) and not cache_stats(root)["entries"]:
         print(
             f"Refusing --all: {root / 'transcripts'} has entries but none look like "
-            "cached transcripts. Is YTMCP_CACHE_DIR pointing at the right folder?",
+            "cached transcripts. Is MEDIASCRIBE_CACHE_DIR pointing at the right folder?",
             file=sys.stderr,
         )
         return 2
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
     except (OSError, ValueError) as exc:
-        # e.g. an unwritable YTMCP_CACHE_DIR: a clean message, never a traceback.
+        # e.g. an unwritable MEDIASCRIBE_CACHE_DIR: a clean message, never a traceback.
         print(f"Configuration error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 

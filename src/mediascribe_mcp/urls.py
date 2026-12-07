@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
-from yt_transcript_mcp.errors import InvalidUrlError
+from mediascribe_mcp.errors import InvalidUrlError
 
 VIDEO_ID_PATTERN = r"[A-Za-z0-9_-]{11}"
 VIDEO_ID_RE = re.compile(rf"^{VIDEO_ID_PATTERN}$")

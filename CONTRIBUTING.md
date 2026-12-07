@@ -11,7 +11,7 @@ uv run mypy src
 - Style: ruff (line length 100) and mypy must pass; keep functions small and
   errors user-facing (`UserFacingError` subclasses) without leaking internals.
 - **No personal data in fixtures.** Test data, examples and docs use made-up
-  names, ids, hosts (`yt.example.com`) and paths (`/path/to/notes`). Never commit
+  names, ids, hosts (`mediascribe.example.com`) and paths (`/path/to/notes`). Never commit
   tokens, cookies or private paths. gitleaks scans every push and pull request
   in CI (`.github/workflows/security.yml`); the repository ships no git hook.
   To catch leaks before they leave your machine, install

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from yt_transcript_mcp.errors import PathNotAllowedError, UserFacingError
-from yt_transcript_mcp.notes import Note, load_template, render_note, write_note
-from yt_transcript_mcp.store import Transcript
+from mediascribe_mcp.errors import PathNotAllowedError, UserFacingError
+from mediascribe_mcp.notes import Note, load_template, render_note, write_note
+from mediascribe_mcp.store import Transcript
 
 TODAY = date(2026, 12, 7)
 

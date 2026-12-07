@@ -12,14 +12,14 @@ from fastmcp.exceptions import ToolError
 from fastmcp_tasks import call_tool_task
 from pydantic import BaseModel
 
-from yt_transcript_mcp import models, server
-from yt_transcript_mcp.captions import Segment
-from yt_transcript_mcp.config import Settings, load_settings
-from yt_transcript_mcp.errors import NotAvailableError
-from yt_transcript_mcp.server import build_server, make_progress_bridge
-from yt_transcript_mcp.store import Transcript, TranscriptStore
-from yt_transcript_mcp.whisper import WhisperResult
-from yt_transcript_mcp.youtube import CaptionResult, PlaylistEntry, PlaylistMeta, VideoMeta
+from mediascribe_mcp import models, server
+from mediascribe_mcp.captions import Segment
+from mediascribe_mcp.config import Settings, load_settings
+from mediascribe_mcp.errors import NotAvailableError
+from mediascribe_mcp.server import build_server, make_progress_bridge
+from mediascribe_mcp.store import Transcript, TranscriptStore
+from mediascribe_mcp.whisper import WhisperResult
+from mediascribe_mcp.youtube import CaptionResult, PlaylistEntry, PlaylistMeta, VideoMeta
 
 VID = "dQw4w9WgXcQ"
 URL = f"https://www.youtube.com/watch?v={VID}"
@@ -110,8 +110,8 @@ class FakeBackend:
 
 
 def make_settings(tmp_path: Path, **env: str) -> Settings:
-    base = {"YTMCP_CACHE_DIR": str(tmp_path / "cache"), "YTMCP_WHISPER_BACKEND": "off"}
-    base.update({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    base = {"MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"), "MEDIASCRIBE_WHISPER_BACKEND": "off"}
+    base.update({f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
     return load_settings(env=base)
 
 
@@ -478,7 +478,7 @@ async def test_start_job_playlist_completes_with_one_worker(
     assert data["playlist"]["done"] == 25
     # Every leaf went through the single-worker pool (EGM B1: no coordinator deadlock).
     assert len(backend.threads) == 25
-    assert all(name.startswith("ytmcp-leaf") for name in backend.threads)
+    assert all(name.startswith("mediascribe-leaf") for name in backend.threads)
     assert yt.caption_calls == 0
 
 
@@ -673,7 +673,7 @@ async def test_whisper_runs_through_pool_from_task(
         data = (await c.call_tool("get_transcript", {"url": URL})).structured_content
     assert data is not None
     assert data["source"] == "whisper-fake/tiny"
-    assert backend.threads and backend.threads[0].startswith("ytmcp-leaf")
+    assert backend.threads and backend.threads[0].startswith("mediascribe-leaf")
 
 
 async def test_shutdown_after_lifespan(

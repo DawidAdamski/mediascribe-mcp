@@ -67,7 +67,9 @@ class WorkQueue:
             raise ValueError("max_concurrent must be at least 1")
         if max_pending is not None and max_pending < max_concurrent:
             raise ValueError("max_pending must be at least max_concurrent")
-        self._pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="ytmcp-leaf")
+        self._pool = ThreadPoolExecutor(
+            max_workers=max_concurrent, thread_name_prefix="mediascribe-leaf"
+        )
         self._max_pending = max_pending
         self._lock = threading.Lock()
         self._inflight: dict[str, Future[Any]] = {}
@@ -184,7 +186,7 @@ class JobRegistry:
         thread = threading.Thread(
             target=self._run,
             args=(job_id, fn),
-            name=f"ytmcp-job-{next(self._seq)}",
+            name=f"mediascribe-job-{next(self._seq)}",
             daemon=True,
         )
         try:

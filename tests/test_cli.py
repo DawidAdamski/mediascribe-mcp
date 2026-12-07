@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from yt_transcript_mcp import cli
+from mediascribe_mcp import cli
 
 TOKEN = "k" * 40
 
@@ -14,10 +14,10 @@ TOKEN = "k" * 40
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in list(os.environ):
-        if key.startswith("YTMCP_"):
+        if key.startswith("MEDIASCRIBE_"):
             monkeypatch.delenv(key)
-    monkeypatch.setenv("YTMCP_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("YTMCP_WHISPER_BACKEND", "off")
+    monkeypatch.setenv("MEDIASCRIBE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("MEDIASCRIBE_WHISPER_BACKEND", "off")
     # Never replace pytest's own SIGINT/SIGTERM handling in-process.
     monkeypatch.setattr(cli, "install_signal_handlers", lambda: None)
 
@@ -25,22 +25,22 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_http_flag_without_token_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["serve", "--transport", "http"]) == 2
     captured = capsys.readouterr()
-    assert "YTMCP_AUTH_TOKEN" in captured.err
+    assert "MEDIASCRIBE_AUTH_TOKEN" in captured.err
     assert captured.out == ""
 
 
 def test_http_env_without_token_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("YTMCP_TRANSPORT", "http")
+    monkeypatch.setenv("MEDIASCRIBE_TRANSPORT", "http")
     assert cli.main(["serve"]) == 2
-    assert "YTMCP_AUTH_TOKEN" in capsys.readouterr().err
+    assert "MEDIASCRIBE_AUTH_TOKEN" in capsys.readouterr().err
 
 
 def test_doctor_prints_json(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("YTMCP_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv("MEDIASCRIBE_AUTH_TOKEN", TOKEN)
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
     data = json.loads(out)
@@ -63,20 +63,20 @@ def test_doctor_does_not_touch_cache_work_dir(
 def test_invalid_config_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("YTMCP_PLAYLIST_LIMIT", "500")
+    monkeypatch.setenv("MEDIASCRIBE_PLAYLIST_LIMIT", "500")
     assert cli.main(["doctor"]) == 2
-    assert "YTMCP_PLAYLIST_LIMIT" in capsys.readouterr().err
+    assert "MEDIASCRIBE_PLAYLIST_LIMIT" in capsys.readouterr().err
 
 
 def test_exposed_http_warns(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ran: list[str] = []
-    from yt_transcript_mcp import server
+    from mediascribe_mcp import server
 
     monkeypatch.setattr(server, "run", lambda mcp, settings: ran.append(settings.host))
-    monkeypatch.setenv("YTMCP_AUTH_TOKEN", TOKEN)
-    monkeypatch.setenv("YTMCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("MEDIASCRIBE_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv("MEDIASCRIBE_HOST", "0.0.0.0")
     assert cli.main(["serve", "--transport", "http"]) == 0
     assert ran == ["0.0.0.0"]
     err = capsys.readouterr().err
@@ -85,12 +85,12 @@ def test_exposed_http_warns(
 
 
 def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("YTMCP_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MEDIASCRIBE_")}
     env.update(
         {
-            "YTMCP_CACHE_DIR": str(tmp_path / "cache"),
-            "YTMCP_WHISPER_BACKEND": "off",
-            "YTMCP_LOG_LEVEL": "debug",
+            "MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"),
+            "MEDIASCRIBE_WHISPER_BACKEND": "off",
+            "MEDIASCRIBE_LOG_LEVEL": "debug",
         }
     )
     init = {
@@ -104,7 +104,7 @@ def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
         },
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "yt_transcript_mcp.cli", "serve"],
+        [sys.executable, "-m", "mediascribe_mcp.cli", "serve"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -118,13 +118,15 @@ def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
         first = proc.stdout.readline()
         msg = json.loads(first)
         assert msg["jsonrpc"] == "2.0" and msg["id"] == 1
-        assert msg["result"]["serverInfo"]["name"] == "yt-transcript"
+        assert msg["result"]["serverInfo"]["name"] == "mediascribe"
     finally:
         proc.kill()
         proc.communicate(timeout=10)
 
 
-@pytest.mark.parametrize("env", [{"YTMCP_MAX_CONCURRENT_JOBS": "0"}, {"YTMCP_PORT": "70000"}])
+@pytest.mark.parametrize(
+    "env", [{"MEDIASCRIBE_MAX_CONCURRENT_JOBS": "0"}, {"MEDIASCRIBE_PORT": "70000"}]
+)
 def test_out_of_range_config_exits_2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], env: dict[str, str]
 ) -> None:
@@ -140,6 +142,6 @@ def test_unusable_cache_dir_exits_2(
 ) -> None:
     blocker = tmp_path / "file"
     blocker.write_text("x")
-    monkeypatch.setenv("YTMCP_CACHE_DIR", str(blocker / "cache"))  # parent is a file
+    monkeypatch.setenv("MEDIASCRIBE_CACHE_DIR", str(blocker / "cache"))  # parent is a file
     assert cli.main(["serve"]) == 2
     assert capsys.readouterr().err.startswith("Configuration error:")

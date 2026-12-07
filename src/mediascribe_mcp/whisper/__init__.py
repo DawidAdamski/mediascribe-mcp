@@ -50,14 +50,16 @@ def select_backend(settings: Settings) -> WhisperBackend | None:
     if choice == "mlx" or choice == "faster":
         if not _importable(_PACKAGES[choice]):
             raise ConfigError(
-                f"YTMCP_WHISPER_BACKEND={choice} requires the '{choice}' extra "
+                f"MEDIASCRIBE_WHISPER_BACKEND={choice} requires the '{choice}' extra "
                 f"(package {_PACKAGES[choice]} is not installed)"
             )
         return _local(settings, choice)
     if choice == "remote":
         backend = _remote(settings)
         if backend is None:
-            raise ConfigError("YTMCP_WHISPER_BACKEND=remote requires YTMCP_WHISPER_REMOTE_URL")
+            raise ConfigError(
+                "MEDIASCRIBE_WHISPER_BACKEND=remote requires MEDIASCRIBE_WHISPER_REMOTE_URL"
+            )
         return backend
     for engine, pkg in _PACKAGES.items():
         if _importable(pkg):

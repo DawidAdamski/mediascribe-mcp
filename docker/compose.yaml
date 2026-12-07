@@ -3,12 +3,12 @@
 #   openssl rand -hex 32 > docker/secrets/auth_token && chmod 0444 docker/secrets/auth_token
 #   docker compose -f docker/compose.yaml up -d
 services:
-  yt-transcript-mcp:
-    image: yt-transcript-mcp:local
+  mediascribe:
+    image: mediascribe-mcp:local
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    ports: ["127.0.0.1:${YTMCP_HOST_PORT:-8000}:8000"]
+    ports: ["127.0.0.1:${MEDIASCRIBE_HOST_PORT:-8000}:8000"]
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
     cap_drop: [ALL]
@@ -17,13 +17,13 @@ services:
     mem_limit: 4g
     pids_limit: 256
     environment:
-      YTMCP_AUTH_TOKEN_FILE: /run/secrets/auth_token
+      MEDIASCRIBE_AUTH_TOKEN_FILE: /run/secrets/auth_token
       # Optional override (the conformance suite raises it; the default is 300/min).
-      YTMCP_RATE_LIMIT_PER_MIN: ${YTMCP_RATE_LIMIT_PER_MIN:-300}
+      MEDIASCRIBE_RATE_LIMIT_PER_MIN: ${MEDIASCRIBE_RATE_LIMIT_PER_MIN:-300}
       # Notes (optional): uncomment here and in volumes. The host directory must be
       # owned by UID 10001 or be group-writable.
-      # YTMCP_NOTES_DIR: /data/notes
-      # YTMCP_YTDLP_COOKIES_FILE: /run/secrets/ytdlp_cookies
+      # MEDIASCRIBE_NOTES_DIR: /data/notes
+      # MEDIASCRIBE_YTDLP_COOKIES_FILE: /run/secrets/ytdlp_cookies
     volumes:
       - cache:/data/cache   # includes cache/work, which must not live on tmpfs
       - models:/data/models
@@ -40,6 +40,6 @@ volumes:
 secrets:
   # openssl rand -hex 32 > secrets/auth_token && chmod 0444 secrets/auth_token   (directory secrets: 0700)
   auth_token:
-    file: ${YTMCP_SECRETS_DIR:-./secrets}/auth_token
+    file: ${MEDIASCRIBE_SECRETS_DIR:-./secrets}/auth_token
   # ytdlp_cookies:
   #   file: ./secrets/ytdlp_cookies

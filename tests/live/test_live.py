@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 from fastmcp import Client
 
-from yt_transcript_mcp.config import load_settings
-from yt_transcript_mcp.logging_setup import logger
-from yt_transcript_mcp.server import build_server
-from yt_transcript_mcp.urls import parse_youtube_url
-from yt_transcript_mcp.youtube import YouTubeClient
+from mediascribe_mcp.config import load_settings
+from mediascribe_mcp.logging_setup import logger
+from mediascribe_mcp.server import build_server
+from mediascribe_mcp.urls import parse_youtube_url
+from mediascribe_mcp.youtube import YouTubeClient
 
 PUBLIC_VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -24,7 +24,7 @@ PUBLIC_VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 @pytest.mark.live
 async def test_public_video_captions(tmp_path: Path) -> None:
     settings = load_settings(
-        env={"YTMCP_CACHE_DIR": str(tmp_path / "cache"), "YTMCP_WHISPER_BACKEND": "off"}
+        env={"MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"), "MEDIASCRIBE_WHISPER_BACKEND": "off"}
     )
     async with Client(build_server(settings)) as client:
         result = await client.call_tool(
@@ -55,7 +55,7 @@ def test_public_video_audio_download(tmp_path: Path) -> None:
     if shutil.which("ffmpeg") is None:
         pytest.skip("ffmpeg is not installed")
     settings = load_settings(
-        env={"YTMCP_CACHE_DIR": str(tmp_path / "cache"), "YTMCP_WHISPER_BACKEND": "off"}
+        env={"MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"), "MEDIASCRIBE_WHISPER_BACKEND": "off"}
     )
     collect = _Collect()
     old_level = logger.level

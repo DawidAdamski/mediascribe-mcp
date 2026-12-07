@@ -131,7 +131,7 @@ def map_error(exc: BaseException) -> UserFacingError:
     if "sign in to confirm" in low:
         return NotAvailableError(
             "YouTube asks to confirm you are not a bot; "
-            "provide cookies via YTMCP_YTDLP_COOKIES_FILE"
+            "provide cookies via MEDIASCRIBE_YTDLP_COOKIES_FILE"
         )
     if "private video" in low:
         return NotAvailableError("Video is a private video")
@@ -178,7 +178,7 @@ class YouTubeClient:
         if cookies is None:
             yield opts
             return
-        with tempfile.TemporaryDirectory(prefix="ytmcp-cookies-") as td:
+        with tempfile.TemporaryDirectory(prefix="mediascribe-cookies-") as td:
             copy = Path(td) / "cookies.txt"
             try:
                 shutil.copyfile(cookies, copy)
@@ -230,7 +230,7 @@ class YouTubeClient:
             chosen = pick_lang(pool, lang, meta.original_language)
             if not chosen:
                 continue
-            with tempfile.TemporaryDirectory(prefix="ytmcp-subs-") as td:
+            with tempfile.TemporaryDirectory(prefix="mediascribe-subs-") as td:
                 extra = {
                     "skip_download": True,
                     "writesubtitles": source == "manual",

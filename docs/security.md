@@ -1,6 +1,6 @@
 # Security
 
-yt-transcript-mcp fetches content from the internet on behalf of an AI assistant,
+mediascribe-mcp fetches content from the internet on behalf of an AI assistant,
 writes files and can run behind a network port. This page describes the threat
 model, what the server does about each threat, what you must do yourself, and the
 known limitations. Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
@@ -12,16 +12,16 @@ memory and PID limits, port published on `127.0.0.1` only (`docker/compose.yaml`
 ## Network boundary
 
 - **Bearer token.** The HTTP transport refuses to start without
-  `YTMCP_AUTH_TOKEN` or `YTMCP_AUTH_TOKEN_FILE` (32-256 printable characters).
+  `MEDIASCRIBE_AUTH_TOKEN` or `MEDIASCRIBE_AUTH_TOKEN_FILE` (32-256 printable characters).
   Tokens are compared in constant time. Prefer the file/Docker secret. Generate
   with `openssl rand -hex 32`.
 - **Origin check.** A request with an `Origin` header is refused (`403`) unless it
-  is `http://localhost`/`127.0.0.1` or listed in `YTMCP_ALLOWED_ORIGINS`; this
+  is `http://localhost`/`127.0.0.1` or listed in `MEDIASCRIBE_ALLOWED_ORIGINS`; this
   blocks browser pages (DNS rebinding, cross-site calls).
-- **Request size.** Bodies above `YTMCP_MAX_REQUEST_BYTES` get `413`, also for
+- **Request size.** Bodies above `MEDIASCRIBE_MAX_REQUEST_BYTES` get `413`, also for
   chunked or mislabelled requests. These checks run before authentication and
   before the MCP stack sees the request.
-- **Rate limit.** `YTMCP_RATE_LIMIT_PER_MIN` limits authenticated MCP requests.
+- **Rate limit.** `MEDIASCRIBE_RATE_LIMIT_PER_MIN` limits authenticated MCP requests.
   The number of simultaneous connections is capped (503 beyond it).
 - **What belongs to the reverse proxy.** The server does not terminate TLS and
   has no rate limit that applies *before* authentication (so no protection
@@ -32,7 +32,7 @@ Caddy example (TLS from Let's Encrypt, request limit via a rate-limit plugin or
 your firewall; the server stays on loopback):
 
 ```caddyfile
-yt.example.com {
+mediascribe.example.com {
     request_body {
         max_size 1MB
     }
@@ -60,11 +60,11 @@ URL must be `https` unless it is a loopback address.
 
 ## File system
 
-- **Notes.** Notes are written only into `YTMCP_NOTES_DIR`, with sanitised file
+- **Notes.** Notes are written only into `MEDIASCRIBE_NOTES_DIR`, with sanitised file
   names, no overwriting (numbered duplicates) and no paths outside the folder.
   Over HTTP the response shows the file name only, not the server path.
 - **Local files.** `transcribe_file` exists only over stdio and only for files inside
-  `YTMCP_MEDIA_DIRS`; over HTTP the setting is ignored. Keep those folders free of
+  `MEDIASCRIBE_MEDIA_DIRS`; over HTTP the setting is ignored. Keep those folders free of
   anything you would not want sent to Whisper (a remote backend uploads the audio).
 - **ffmpeg.** Audio is decoded by ffmpeg/ffprobe on files the server itself
   downloaded or that you allowed; keep the image updated, because media parsers
@@ -74,9 +74,9 @@ URL must be `https` unless it is a loopback address.
 ## Denial of service
 
 Limits bound the work an authenticated (or unauthenticated) client can cause:
-video duration (`YTMCP_MAX_DURATION_MIN`), playlist size and Whisper time budget
-(`YTMCP_PLAYLIST_LIMIT`, `_MAX`, `_MAX_WHISPER_MIN`), Whisper timeout
-(`YTMCP_WHISPER_TIMEOUT_MIN`), concurrent Whisper runs and active jobs,
+video duration (`MEDIASCRIBE_MAX_DURATION_MIN`), playlist size and Whisper time budget
+(`MEDIASCRIBE_PLAYLIST_LIMIT`, `_MAX`, `_MAX_WHISPER_MIN`), Whisper timeout
+(`MEDIASCRIBE_WHISPER_TIMEOUT_MIN`), concurrent Whisper runs and active jobs,
 request body size, connection count and cache size/TTL. See
 [configuration.md](configuration.md). Remaining gaps are listed under known
 limitations.
@@ -172,24 +172,24 @@ without an account or API key:
   in-flight download. Use separate cache dirs or volumes.
 - **Background tasks (Tasks extension) live in memory.** Task state and results
   are kept in an in-process store for one hour after a task finishes
-  (`execution_ttl`), and at most `YTMCP_MAX_ACTIVE_JOBS` tasks run at once.
+  (`execution_ttl`), and at most `MEDIASCRIBE_MAX_ACTIVE_JOBS` tasks run at once.
   Playlist runs share one cap: `transcribe_playlist` tasks and `start_job`
-  jobs together never exceed `YTMCP_MAX_ACTIVE_JOBS` (the rest get `[busy]`);
-  Whisper runs themselves are capped by `YTMCP_MAX_CONCURRENT_JOBS`, and at
-  most `YTMCP_MAX_ACTIVE_JOBS + 4 x YTMCP_MAX_CONCURRENT_JOBS` of them may be
+  jobs together never exceed `MEDIASCRIBE_MAX_ACTIVE_JOBS` (the rest get `[busy]`);
+  Whisper runs themselves are capped by `MEDIASCRIBE_MAX_CONCURRENT_JOBS`, and at
+  most `MEDIASCRIBE_MAX_ACTIVE_JOBS + 4 x MEDIASCRIBE_MAX_CONCURRENT_JOBS` of them may be
   queued or running (a new one beyond that gets `[busy]`). The
   number of *queued or finished* task records is not capped by FastMCP Tasks
   4.2.7; over HTTP it is bounded in practice by the request rate limit
-  (`YTMCP_RATE_LIMIT_PER_MIN`) and the one-hour retention. A task record also
+  (`MEDIASCRIBE_RATE_LIMIT_PER_MIN`) and the one-hour retention. A task record also
   holds a snapshot of the caller's request context (including the bearer
   token) unencrypted, in process memory only.
 - **No progress for joined Whisper runs.** When two requests ask for the same
   video and language at the same time, the second one joins the first run and
   gets its result, but no progress messages.
 - **Local files without ffprobe.** `transcribe_file` enforces
-  `YTMCP_MAX_DURATION_MIN` through `ffprobe`. When `ffprobe` is not installed
+  `MEDIASCRIBE_MAX_DURATION_MIN` through `ffprobe`. When `ffprobe` is not installed
   (or reports no duration), only the Whisper timeout
-  (`YTMCP_WHISPER_TIMEOUT_MIN`) bounds the job.
+  (`MEDIASCRIBE_WHISPER_TIMEOUT_MIN`) bounds the job.
 - **Language matching in the cache is exact.** A cached `en-us` transcript is
   not reused for a request with `lang="en"` (a new caption fetch happens).
 - **Progress in foreground calls.** Progress messages reach clients that run
@@ -203,13 +203,13 @@ without an account or API key:
   outright (SIGKILL), a Whisper worker notices within about a second that its
   parent is gone and exits; the `ffmpeg` that yt-dlp starts for audio
   extraction finishes its conversion and exits.
-- **FastMCP's own log lines are not redacted.** Our logger (`yt_transcript_mcp`,
+- **FastMCP's own log lines are not redacted.** Our logger (`mediascribe_mcp`,
   including tool-call errors) masks the auth and remote Whisper tokens. FastMCP
   also logs on its own logger to stderr: server start-up (name, transport),
   tool/resource names and URIs of failed calls, and tracebacks of unexpected
   exceptions. Tokens are not part of these messages, but treat stderr logs as
   internal.
 - **HTTP connection limit.** uvicorn accepts at most
-  `max(16, 4 x YTMCP_MAX_ACTIVE_JOBS)` concurrent connections (503 beyond that),
+  `max(16, 4 x MEDIASCRIBE_MAX_ACTIVE_JOBS)` concurrent connections (503 beyond that),
   so unauthenticated clients can hold at most that many request bodies of up to
-  `YTMCP_MAX_REQUEST_BYTES` each.
+  `MEDIASCRIBE_MAX_REQUEST_BYTES` each.

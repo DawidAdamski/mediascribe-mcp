@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from yt_transcript_mcp.logging_setup import configure_logging, logger
+from mediascribe_mcp.logging_setup import configure_logging, logger
 
 
 def test_redaction(capfd: pytest.CaptureFixture[str]) -> None:

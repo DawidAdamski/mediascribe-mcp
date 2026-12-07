@@ -4,7 +4,7 @@ import logging
 import sys
 from collections.abc import Iterable
 
-logger = logging.getLogger("yt_transcript_mcp")
+logger = logging.getLogger("mediascribe_mcp")
 
 
 class RedactingFilter(logging.Filter):

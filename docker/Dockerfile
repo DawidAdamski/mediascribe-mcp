@@ -20,10 +20,10 @@ RUN apt-get update \
     && mkdir -p /data/cache /data/models /data/notes \
     && chown -R 10001:10001 /data
 COPY --from=build /app /app
-ENV YTMCP_TRANSPORT=http \
-    YTMCP_HOST=0.0.0.0 \
-    YTMCP_IN_CONTAINER=true \
-    YTMCP_CACHE_DIR=/data/cache \
+ENV MEDIASCRIBE_TRANSPORT=http \
+    MEDIASCRIBE_HOST=0.0.0.0 \
+    MEDIASCRIBE_IN_CONTAINER=true \
+    MEDIASCRIBE_CACHE_DIR=/data/cache \
     HF_HOME=/data/models \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1
@@ -32,4 +32,4 @@ WORKDIR /app
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/app/.venv/bin/python","-c","import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3).status==200 else 1)"]
-CMD ["/app/.venv/bin/yt-transcript-mcp", "serve"]
+CMD ["/app/.venv/bin/mediascribe", "serve"]

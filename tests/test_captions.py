@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from yt_transcript_mcp.captions import (
+from mediascribe_mcp.captions import (
     Segment,
     fmt_ts,
     paginate,

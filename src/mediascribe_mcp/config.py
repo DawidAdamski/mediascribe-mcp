@@ -1,4 +1,4 @@
-"""Environment-driven settings (prefix YTMCP_), validated once at startup."""
+"""Environment-driven settings (prefix MEDIASCRIBE_), validated once at startup."""
 
 import ipaddress
 import os
@@ -27,7 +27,7 @@ from .errors import ConfigError
 from .logging_setup import logger
 from .templating import make_environment
 
-ENV_PREFIX = "YTMCP_"
+ENV_PREFIX = "MEDIASCRIBE_"
 _ENV_MAP: ContextVar[Mapping[str, str]] = ContextVar("_ENV_MAP")
 
 
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     max_request_bytes: int = Field(default=1048576, ge=1)
 
     cache_dir: Path = Field(
-        default_factory=lambda: Path(platformdirs.user_cache_dir("yt-transcript-mcp"))
+        default_factory=lambda: Path(platformdirs.user_cache_dir("mediascribe-mcp"))
     )
     cache_max_mb: int = Field(default=500, ge=1)
     cache_ttl_days: int = Field(default=30, ge=1)
@@ -149,9 +149,9 @@ class Settings(BaseSettings):
 
 def _validate_token(token: str) -> None:
     if not (32 <= len(token) <= 256):
-        raise ConfigError("YTMCP_AUTH_TOKEN must be 32-256 characters long")
+        raise ConfigError("MEDIASCRIBE_AUTH_TOKEN must be 32-256 characters long")
     if not all(33 <= ord(c) <= 126 for c in token):
-        raise ConfigError("YTMCP_AUTH_TOKEN must be printable ASCII without whitespace")
+        raise ConfigError("MEDIASCRIBE_AUTH_TOKEN must be printable ASCII without whitespace")
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -168,25 +168,33 @@ def _is_loopback(host: str | None) -> bool:
 def _validate(s: Settings) -> None:
     if s.transport == "http":
         if s.auth_token is None:
-            raise ConfigError("HTTP transport requires YTMCP_AUTH_TOKEN or YTMCP_AUTH_TOKEN_FILE")
+            raise ConfigError(
+                "HTTP transport requires MEDIASCRIBE_AUTH_TOKEN or MEDIASCRIBE_AUTH_TOKEN_FILE"
+            )
     if s.auth_token is not None:
         _validate_token(s.auth_token.get_secret_value())
     if s.playlist_limit > s.playlist_max:
-        raise ConfigError("YTMCP_PLAYLIST_LIMIT must not exceed YTMCP_PLAYLIST_MAX")
+        raise ConfigError("MEDIASCRIBE_PLAYLIST_LIMIT must not exceed MEDIASCRIBE_PLAYLIST_MAX")
     if s.whisper_backend == "remote" and s.whisper_remote_url is None:
-        raise ConfigError("YTMCP_WHISPER_BACKEND=remote requires YTMCP_WHISPER_REMOTE_URL")
+        raise ConfigError(
+            "MEDIASCRIBE_WHISPER_BACKEND=remote requires MEDIASCRIBE_WHISPER_REMOTE_URL"
+        )
     url = s.whisper_remote_url
     if url is not None and url.scheme == "http" and not _is_loopback(url.host):
-        raise ConfigError("YTMCP_WHISPER_REMOTE_URL must use https unless the host is loopback")
+        raise ConfigError(
+            "MEDIASCRIBE_WHISPER_REMOTE_URL must use https unless the host is loopback"
+        )
     if s.notes_dir is not None and not s.notes_dir.is_dir():
-        raise ConfigError(f"YTMCP_NOTES_DIR does not exist or is not a directory: {s.notes_dir}")
+        raise ConfigError(
+            f"MEDIASCRIBE_NOTES_DIR does not exist or is not a directory: {s.notes_dir}"
+        )
     if s.note_template is not None:
         try:
             make_environment().from_string(s.note_template.read_text(encoding="utf-8"))
         except OSError as e:
-            raise ConfigError(f"YTMCP_NOTE_TEMPLATE is not readable: {e}") from e
+            raise ConfigError(f"MEDIASCRIBE_NOTE_TEMPLATE is not readable: {e}") from e
         except Exception as e:  # jinja2 TemplateSyntaxError and friends
-            raise ConfigError(f"YTMCP_NOTE_TEMPLATE does not compile: {e}") from e
+            raise ConfigError(f"MEDIASCRIBE_NOTE_TEMPLATE does not compile: {e}") from e
 
 
 def load_settings(
@@ -205,13 +213,15 @@ def load_settings(
     token_file = merged.get(ENV_PREFIX + "AUTH_TOKEN_FILE")
     if token_file:
         if merged.get(ENV_PREFIX + "AUTH_TOKEN"):
-            raise ConfigError("Set only one of YTMCP_AUTH_TOKEN and YTMCP_AUTH_TOKEN_FILE")
+            raise ConfigError(
+                "Set only one of MEDIASCRIBE_AUTH_TOKEN and MEDIASCRIBE_AUTH_TOKEN_FILE"
+            )
         try:
             merged[ENV_PREFIX + "AUTH_TOKEN"] = (
                 Path(token_file).expanduser().read_text(encoding="utf-8").strip("\r\n")
             )
         except OSError as e:
-            raise ConfigError(f"YTMCP_AUTH_TOKEN_FILE is not readable: {e}") from e
+            raise ConfigError(f"MEDIASCRIBE_AUTH_TOKEN_FILE is not readable: {e}") from e
 
     reset = _ENV_MAP.set(merged)
     try:

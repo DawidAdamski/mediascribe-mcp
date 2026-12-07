@@ -1,7 +1,7 @@
 import pytest
 
-from yt_transcript_mcp.errors import InvalidUrlError
-from yt_transcript_mcp.urls import VIDEO_ID_PATTERN, VIDEO_ID_RE, parse_youtube_url, video_ref
+from mediascribe_mcp.errors import InvalidUrlError
+from mediascribe_mcp.urls import VIDEO_ID_PATTERN, VIDEO_ID_RE, parse_youtube_url, video_ref
 
 ID = "dQw4w9WgXcQ"
 CANON = f"https://www.youtube.com/watch?v={ID}"

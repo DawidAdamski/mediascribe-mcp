@@ -6,13 +6,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCANNER_VERSION="${MCP_SCANNER_VERSION:-4.8.8}"
-PROJECT="${SCAN_PROJECT:-ytmcp-scan}"
-export YTMCP_HOST_PORT="${YTMCP_HOST_PORT:-8000}"
-export YTMCP_RATE_LIMIT_PER_MIN=10000
+PROJECT="${SCAN_PROJECT:-mediascribe-scan}"
+export MEDIASCRIBE_HOST_PORT="${MEDIASCRIBE_HOST_PORT:-8000}"
+export MEDIASCRIBE_RATE_LIMIT_PER_MIN=10000
 export BUILDAH_FORMAT=docker
 SECRETS_DIR="$(mktemp -d)"
 chmod 0700 "$SECRETS_DIR"
-export YTMCP_SECRETS_DIR="$SECRETS_DIR"
+export MEDIASCRIBE_SECRETS_DIR="$SECRETS_DIR"
 COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/docker/compose.yaml")
 OUT="$ROOT/conformance/scan-results"
 
@@ -23,19 +23,19 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$ROOT"
-docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
+docker build -t mediascribe-mcp:local -f docker/Dockerfile .
 umask 077
 openssl rand -hex 32 > "$SECRETS_DIR/auth_token"
 chmod 0444 "$SECRETS_DIR/auth_token"
 TOKEN="$(cat "$SECRETS_DIR/auth_token")"
 "${COMPOSE[@]}" up -d
 for _ in $(seq 1 30); do
-  curl -fsS -m 2 "http://127.0.0.1:$YTMCP_HOST_PORT/health" >/dev/null 2>&1 && break
+  curl -fsS -m 2 "http://127.0.0.1:$MEDIASCRIBE_HOST_PORT/health" >/dev/null 2>&1 && break
   sleep 2
 done
-curl -fsS -m 2 "http://127.0.0.1:$YTMCP_HOST_PORT/health" >/dev/null
+curl -fsS -m 2 "http://127.0.0.1:$MEDIASCRIBE_HOST_PORT/health" >/dev/null
 
-URL="http://127.0.0.1:$YTMCP_HOST_PORT/mcp"
+URL="http://127.0.0.1:$MEDIASCRIBE_HOST_PORT/mcp"
 mkdir -p "$OUT"
 rc=0
 for sub in remote prompts resources instructions; do

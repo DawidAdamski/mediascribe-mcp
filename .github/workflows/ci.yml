@@ -54,9 +54,9 @@ jobs:
       - name: Free disk space (the CUDA base image is several GB)
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Build docker/Dockerfile.cuda
-        run: docker build --platform linux/amd64 -t yt-transcript-mcp:cuda-ci -f docker/Dockerfile.cuda .
+        run: docker build --platform linux/amd64 -t mediascribe-mcp:cuda-ci -f docker/Dockerfile.cuda .
       - name: Smoke test without a GPU
         run: |
-          docker run --rm --entrypoint /app/.venv/bin/python yt-transcript-mcp:cuda-ci \
-            -c "import faster_whisper, yt_transcript_mcp.cli; print('imports ok')"
-          docker run --rm --entrypoint /app/.venv/bin/deno yt-transcript-mcp:cuda-ci --version
+          docker run --rm --entrypoint /app/.venv/bin/python mediascribe-mcp:cuda-ci \
+            -c "import faster_whisper, mediascribe_mcp.cli; print('imports ok')"
+          docker run --rm --entrypoint /app/.venv/bin/deno mediascribe-mcp:cuda-ci --version

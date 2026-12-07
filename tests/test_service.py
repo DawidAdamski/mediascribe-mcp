@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 
-from yt_transcript_mcp import service as service_mod
-from yt_transcript_mcp.captions import Segment
-from yt_transcript_mcp.config import Settings, load_settings
-from yt_transcript_mcp.errors import (
+from mediascribe_mcp import service as service_mod
+from mediascribe_mcp.captions import Segment
+from mediascribe_mcp.config import Settings, load_settings
+from mediascribe_mcp.errors import (
     FeatureDisabledError,
     InternalError,
     LimitExceededError,
@@ -20,13 +20,13 @@ from yt_transcript_mcp.errors import (
     TimeoutExceededError,
     UserFacingError,
 )
-from yt_transcript_mcp.jobs import InternalError as JobsInternalError
-from yt_transcript_mcp.jobs import WorkQueue
-from yt_transcript_mcp.service import TranscriptService
-from yt_transcript_mcp.store import TranscriptStore
-from yt_transcript_mcp.urls import video_ref
-from yt_transcript_mcp.whisper import WhisperResult
-from yt_transcript_mcp.youtube import CaptionResult, VideoMeta
+from mediascribe_mcp.jobs import InternalError as JobsInternalError
+from mediascribe_mcp.jobs import WorkQueue
+from mediascribe_mcp.service import TranscriptService
+from mediascribe_mcp.store import TranscriptStore
+from mediascribe_mcp.urls import video_ref
+from mediascribe_mcp.whisper import WhisperResult
+from mediascribe_mcp.youtube import CaptionResult, VideoMeta
 
 VID = "dQw4w9WgXcQ"
 REF = video_ref(VID)
@@ -112,7 +112,7 @@ def store(tmp_path: Path) -> TranscriptStore:
 
 
 def settings(**env: str) -> Settings:
-    return load_settings(env={f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    return load_settings(env={f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
 
 
 def make_service(
@@ -512,7 +512,7 @@ def test_run_tool_timeout() -> None:
 
 def test_run_tool_missing_binary() -> None:
     with pytest.raises(FeatureDisabledError):
-        service_mod._run_tool(["definitely-not-a-binary-ytmcp"], 5)
+        service_mod._run_tool(["definitely-not-a-binary-mediascribe"], 5)
 
 
 def test_queue_key_uses_normalised_lang(store: TranscriptStore, queue: WorkQueue) -> None:

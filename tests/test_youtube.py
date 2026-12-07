@@ -6,11 +6,11 @@ from typing import Any
 import pytest
 from yt_dlp.utils import DownloadError
 
-from yt_transcript_mcp import youtube
-from yt_transcript_mcp.config import Settings, load_settings
-from yt_transcript_mcp.errors import FeatureDisabledError, InvalidUrlError, UserFacingError
-from yt_transcript_mcp.urls import parse_youtube_url, video_ref
-from yt_transcript_mcp.youtube import VideoMeta, YouTubeClient, _base_opts, is_live, map_error
+from mediascribe_mcp import youtube
+from mediascribe_mcp.config import Settings, load_settings
+from mediascribe_mcp.errors import FeatureDisabledError, InvalidUrlError, UserFacingError
+from mediascribe_mcp.urls import parse_youtube_url, video_ref
+from mediascribe_mcp.youtube import VideoMeta, YouTubeClient, _base_opts, is_live, map_error
 
 VID = "dQw4w9WgXcQ"
 JSON3 = json.dumps({"events": [{"tStartMs": 1000, "segs": [{"utf8": "hello"}]}]})
@@ -62,7 +62,7 @@ class Fake:
 
 
 def settings(**env: str) -> Settings:
-    return load_settings({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    return load_settings({f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
 
 
 def meta(**kw: Any) -> VideoMeta:
@@ -203,7 +203,11 @@ def test_ffmpeg_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 @pytest.mark.parametrize(
     ("msg", "code", "needle"),
     [
-        ("ERROR: Sign in to confirm you're not a bot", "not_available", "YTMCP_YTDLP_COOKIES_FILE"),
+        (
+            "ERROR: Sign in to confirm you're not a bot",
+            "not_available",
+            "MEDIASCRIBE_YTDLP_COOKIES_FILE",
+        ),
         ("ERROR: Private video. Sign in", "not_available", "private video"),
         ("ERROR: Video unavailable", "not_available", "unavailable"),
         ("ERROR: Sign in to confirm your age", "not_available", "age-restricted"),

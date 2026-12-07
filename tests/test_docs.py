@@ -7,8 +7,8 @@ import anyio
 import pytest
 from test_server import make_settings
 
-from yt_transcript_mcp.config import ENV_PREFIX, Settings
-from yt_transcript_mcp.server import build_server
+from mediascribe_mcp.config import ENV_PREFIX, Settings
+from mediascribe_mcp.server import build_server
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC_FILES = [

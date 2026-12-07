@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      # Builds the image, starts it with a random token and YTMCP_RATE_LIMIT_PER_MIN=10000,
+      # Builds the image, starts it with a random token and MEDIASCRIBE_RATE_LIMIT_PER_MIN=10000,
       # puts conformance/auth_proxy.py (adds the bearer token; the suite cannot send
       # Authorization, the server has no auth-free mode) in front, and runs the suite pinned
       # in the script with --requirements 2026-07-28 and conformance/expected-failures.yaml.

@@ -1,7 +1,7 @@
 # Skills
 
 The server ships three skills (folders with a `SKILL.md`) under
-`src/yt_transcript_mcp/skills/`. Clients that support the MCP Skills extension
+`src/mediascribe_mcp/skills/`. Clients that support the MCP Skills extension
 load them from the server (`skill://<name>/SKILL.md`); for other clients the same
 text is available as the prompts listed in [clients.md](clients.md).
 
@@ -27,12 +27,12 @@ Caches the transcripts of a playlist and distils them as one body of work:
 common threads, repeated claims, contradictions and what is unique to single
 videos. Example: "Synthesise this playlist, focus on the tools:
 https://www.youtube.com/playlist?list=PLAYLIST_ID". Playlist size is bounded by
-`YTMCP_PLAYLIST_LIMIT` / `YTMCP_PLAYLIST_MAX`.
+`MEDIASCRIBE_PLAYLIST_LIMIT` / `MEDIASCRIBE_PLAYLIST_MAX`.
 
 ## youtube-playlist-per-video
 
 Goes through a playlist video by video, writing a separate summary and, with
-`YTMCP_NOTES_DIR` configured, a separate note for each. Example: "Summarise every
+`MEDIASCRIBE_NOTES_DIR` configured, a separate note for each. Example: "Summarise every
 video of this playlist and save a note for each".
 
 **Interactive mode** is on when you ask to be asked before each video ("ask me
