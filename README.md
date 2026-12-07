@@ -45,8 +45,10 @@ To save notes, uncomment `YTMCP_NOTES_DIR` and the notes volume in
 
 ### Whisper and GPUs
 
-- **Linux + NVIDIA:** add the CUDA overlay (needs the NVIDIA Container Toolkit):
+- **Linux + NVIDIA (experimental):** add the CUDA overlay (needs the NVIDIA
+  Container Toolkit):
   `docker compose -f docker/compose.yaml -f docker/compose.cuda.yaml up -d --build`.
+  The CUDA image is built in CI (amd64) but not tested on a GPU yet.
 - **Docker on a Mac:** containers cannot use Apple's Metal GPU, so Whisper runs
   on the CPU there (the `faster` backend, `int8`). It works, but long videos
   without captions are slow. Most videos have captions and never need Whisper.

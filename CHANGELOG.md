@@ -12,7 +12,9 @@ Highlights:
   cached transcripts as `transcript://{video_id}.md` resources.
 - Whisper backends: `mlx`, `faster` (CPU/CUDA) and a remote OpenAI-compatible API.
 - Three bundled skills with prompt fallbacks.
-- Hardened Docker image (CPU, plus a CUDA overlay), bearer-token auth, Origin and
-  request-size guard, rate limit.
+- Hardened Docker image (CPU), bearer-token auth, Origin and request-size guard,
+  rate limit. CUDA overlay image: experimental (built in CI, not GPU-tested).
+- yt-dlp ships with its `default` extras and Deno (`yt-dlp[default,deno]`), so
+  YouTube's JavaScript challenges are solved natively and in the images.
 - User, security and client documentation (`docs/`).
 
