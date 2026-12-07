@@ -42,6 +42,11 @@ Mode = Literal["auto", "captions", "whisper"]
 MEDIA_EXTENSIONS = frozenset(
     {".mp3", ".m4a", ".wav", ".mp4", ".mov", ".mkv", ".webm", ".ogg", ".opus", ".flac", ".aac"}
 )
+# Demuxers allowed for local files (-format_whitelist), one per container family
+# of MEDIA_EXTENSIONS: mp3; mov = mov,mp4,m4a; wav; matroska = mkv,webm;
+# ogg = ogg,opus; flac; aac (ADTS). Playlist/indirection demuxers (hls, concat,
+# image2, ...) are refused even if a file is renamed to an allowed extension.
+FORMAT_WHITELIST = "mp3,mov,wav,matroska,ogg,flac,aac"
 FFMPEG_TIMEOUT_S = 3600
 FFPROBE_TIMEOUT_S = 60
 UNKNOWN_LANG = "und"
@@ -145,6 +150,7 @@ class TranscriptService:
         progress: ProgressFn | None = None,
     ) -> Transcript:
         vid = _video_id(ref)
+        lang = check_lang(lang)  # normalised: "EN" and "en" share cache and queue key
         cached = self._store.get(vid, mode, lang)
         if cached is not None:
             return cached
@@ -209,7 +215,7 @@ class TranscriptService:
         whisper = self._whisper
         if whisper is None:
             raise FeatureDisabledError("Whisper transcription is disabled on this server")
-        check_lang(lang)
+        lang = check_lang(lang)
         try:
             resolved = Path(path).expanduser().resolve(strict=False)
             roots = [d.expanduser().resolve(strict=False) for d in self._settings.media_dirs]
@@ -280,6 +286,8 @@ class TranscriptService:
                 "error",
                 "-protocol_whitelist",
                 "file,pipe",
+                "-format_whitelist",
+                FORMAT_WHITELIST,
                 "-show_entries",
                 "format=duration",
                 "-of",
@@ -304,6 +312,8 @@ class TranscriptService:
             "-y",
             "-protocol_whitelist",
             "file,pipe",
+            "-format_whitelist",
+            FORMAT_WHITELIST,
             "-i",
             str(src),
             "-ar",

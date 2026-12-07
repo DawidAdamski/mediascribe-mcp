@@ -102,7 +102,14 @@ def check_lang(lang: str) -> str:
 
 
 class TranscriptStore:
-    """Thread-safe: writes and pruning are serialised; reads tolerate concurrent pruning."""
+    """Thread-safe: writes and pruning are serialised; reads tolerate concurrent pruning.
+
+    Use exactly one store per ``root`` per process: ``__init__`` deletes
+    everything in ``root/work`` (leftovers of a crashed run), which would destroy
+    the in-flight downloads of a second store or process sharing that root.
+    Expired entries are pruned at start-up, on every ``put``, and skipped by
+    ``get`` in between.
+    """
 
     def __init__(self, root: Path, max_mb: int, ttl_days: int) -> None:
         self._root = root
@@ -115,6 +122,7 @@ class TranscriptStore:
         # Leftovers of a crashed run: nothing in work/ outlives the process.
         shutil.rmtree(self._work, ignore_errors=True)
         self._work.mkdir(parents=True, exist_ok=True)
+        self.prune()
 
     def work_dir(self) -> Path:
         """Scratch directory for audio, on the cache volume (not /tmp)."""
@@ -156,7 +164,7 @@ class TranscriptStore:
             else:
                 candidates = [folder / f"{kind}.{key}.json"]
             for path in candidates:
-                found = self._load(path)
+                found = self._load(path, self._ttl_s)
                 if found is not None:
                     return found
         return None
@@ -200,15 +208,21 @@ class TranscriptStore:
         return [p for p in self._dir.glob("*/*.json") if not p.name.startswith(_TMP_PREFIX)]
 
     @staticmethod
-    def _load(path: Path) -> Transcript | None:
+    def _load(path: Path, ttl_s: int) -> Transcript | None:
         try:
+            if time.time() - path.stat().st_mtime > ttl_s:
+                return None  # expired; the next prune removes it
             raw = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
+        except UnicodeDecodeError:
+            raw = None
         except OSError:
             logger.warning("cache entry is not readable: %s", path.name)
             return None
         try:
+            if raw is None:
+                raise ValueError("not UTF-8")
             return Transcript.from_dict(json.loads(raw))
         except ValueError:
             logger.warning("dropping corrupt cache entry: %s/%s", path.parent.name, path.name)

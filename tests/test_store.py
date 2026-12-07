@@ -170,3 +170,32 @@ def test_work_dir_purged_at_init(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path, max_mb=100, ttl_days=30)
     assert store.work_dir() == tmp_path / "work"
     assert list(store.work_dir().iterdir()) == []
+
+
+def test_non_utf8_entry_dropped(store: TranscriptStore, tmp_path: Path) -> None:
+    store.put(make())
+    path = tmp_path / "transcripts" / VID / "manual.en.json"
+    path.write_bytes(b"\xff\xfe\x00not utf-8")
+    assert store.get(VID, "auto", "en") is None
+    assert not path.exists()
+
+
+def test_expired_entry_skipped_by_get(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=1)
+    store.put(make())
+    path = tmp_path / "transcripts" / VID / "manual.en.json"
+    old = time.time() - 2 * 86400
+    os.utime(path, (old, old))
+    assert store.get(VID, "auto", "en") is None
+    assert store.get(VID, "auto", "auto") is None
+    assert path.exists()  # removed by the next prune, not by get
+
+
+def test_prune_at_init(tmp_path: Path) -> None:
+    TranscriptStore(tmp_path, max_mb=100, ttl_days=1).put(make())
+    path = tmp_path / "transcripts" / VID / "manual.en.json"
+    old = time.time() - 2 * 86400
+    os.utime(path, (old, old))
+    store = TranscriptStore(tmp_path, max_mb=100, ttl_days=1)
+    assert not path.exists()
+    assert store.count() == 0

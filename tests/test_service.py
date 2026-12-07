@@ -1,3 +1,4 @@
+import shutil
 import sys
 import threading
 import time
@@ -512,3 +513,72 @@ def test_run_tool_timeout() -> None:
 def test_run_tool_missing_binary() -> None:
     with pytest.raises(FeatureDisabledError):
         service_mod._run_tool(["definitely-not-a-binary-ytmcp"], 5)
+
+
+def test_queue_key_uses_normalised_lang(store: TranscriptStore, queue: WorkQueue) -> None:
+    keys: list[str] = []
+    real_run = queue.run
+
+    def spy(key: str, fn: Any) -> Any:
+        keys.append(key)
+        return real_run(key, fn)
+
+    queue.run = spy  # type: ignore[method-assign]
+    backend = FakeBackend()
+    svc = make_service(store, queue, backend=backend)
+    svc.get(REF, "whisper", "EN")
+    svc.get(REF, "whisper", "en")
+    assert keys == [f"{VID}|whisper|en"]
+    assert backend.calls[0][1] == "en"
+    assert len(backend.calls) == 1
+
+
+def test_file_queue_key_uses_normalised_lang(
+    store: TranscriptStore, queue: WorkQueue, media: Path, tools: FakeTools
+) -> None:
+    keys: list[str] = []
+    real_run = queue.run
+
+    def spy(key: str, fn: Any) -> Any:
+        keys.append(key)
+        return real_run(key, fn)
+
+    queue.run = spy  # type: ignore[method-assign]
+    f = media / "a.mp3"
+    f.write_bytes(b"x")
+    svc = file_service(store, queue, media)
+    svc.transcribe_file(str(f), "PL")
+    assert keys[0].endswith("|whisper|pl")
+
+
+def test_format_whitelist_args(
+    store: TranscriptStore, queue: WorkQueue, media: Path, tools: FakeTools
+) -> None:
+    f = media / "a.webm"
+    f.write_bytes(b"x")
+    file_service(store, queue, media).transcribe_file(str(f), "auto")
+    for cmd in tools.cmds:
+        i = cmd.index("-format_whitelist")
+        assert cmd[i + 1] == "mp3,mov,wav,matroska,ogg,flac,aac"
+        assert i < cmd.index("-i") if "-i" in cmd else True
+    assert {c[0] for c in tools.cmds} == {"ffmpeg", "ffprobe"}
+
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+
+
+@needs_ffmpeg
+def test_real_ffmpeg_refuses_concat_renamed_to_wav(tmp_path: Path) -> None:
+    good = tmp_path / "good.wav"
+    code, _, _ = service_mod._run_tool(
+        ["ffmpeg", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=d=1", str(good)], 60
+    )
+    assert code == 0
+    TranscriptService._convert(good, tmp_path / "ok.wav")
+    assert (tmp_path / "ok.wav").is_file()
+    trick = tmp_path / "trick.wav"
+    trick.write_text(
+        "ffconcat version 1.0\nfile good.wav\n"
+    )  # relative: allowed by concat safe mode
+    with pytest.raises(NotAvailableError):
+        TranscriptService._convert(trick, tmp_path / "bad.wav")
