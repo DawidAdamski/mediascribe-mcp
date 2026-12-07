@@ -1,8 +1,133 @@
 # Security
 
-> Stub. The full threat model (network boundary, SSRF, file system, DoS,
-> leaks, prompt injection, cookies) is written in a later step; this page
-> currently records the known limitations of the server.
+yt-transcript-mcp fetches content from the internet on behalf of an AI assistant,
+writes files and can run behind a network port. This page describes the threat
+model, what the server does about each threat, what you must do yourself, and the
+known limitations. Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+
+The recommended deployment is the Docker image over HTTP: read-only root file
+system, non-root user (UID 10001), all capabilities dropped, `no-new-privileges`,
+memory and PID limits, port published on `127.0.0.1` only (`docker/compose.yaml`).
+
+## Network boundary
+
+- **Bearer token.** The HTTP transport refuses to start without
+  `YTMCP_AUTH_TOKEN` or `YTMCP_AUTH_TOKEN_FILE` (32-256 printable characters).
+  Tokens are compared in constant time. Prefer the file/Docker secret. Generate
+  with `openssl rand -hex 32`.
+- **Origin check.** A request with an `Origin` header is refused (`403`) unless it
+  is `http://localhost`/`127.0.0.1` or listed in `YTMCP_ALLOWED_ORIGINS`; this
+  blocks browser pages (DNS rebinding, cross-site calls).
+- **Request size.** Bodies above `YTMCP_MAX_REQUEST_BYTES` get `413`, also for
+  chunked or mislabelled requests. These checks run before authentication and
+  before the MCP stack sees the request.
+- **Rate limit.** `YTMCP_RATE_LIMIT_PER_MIN` limits authenticated MCP requests.
+  The number of simultaneous connections is capped (503 beyond it).
+- **What belongs to the reverse proxy.** The server does not terminate TLS and
+  has no rate limit that applies *before* authentication (so no protection
+  against token guessing floods). Put a reverse proxy in front for TLS, a
+  pre-auth request limit and, if you like, a second authentication layer.
+
+Caddy example (TLS from Let's Encrypt, request limit via a rate-limit plugin or
+your firewall; the server stays on loopback):
+
+```caddyfile
+yt.example.com {
+    request_body {
+        max_size 1MB
+    }
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+To hide the server behind an identity provider, run
+[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (or a similar
+forward-auth proxy) in front of it, let it authenticate people, and keep the
+bearer token as the second factor that the proxy forwards in the
+`Authorization` header. Do not publish the container port beyond loopback.
+
+## SSRF and URL handling
+
+Only `https` URLs of YouTube hosts (`youtube.com`, `m.`, `music.`, `youtu.be`,
+`youtube-nocookie.com`) are accepted, without credentials or custom ports; ids are
+validated against fixed patterns. Private lists (`WL`, `LL`) are refused. yt-dlp is
+restricted to the `youtube.*` extractors (the generic extractor is disabled), so
+a crafted URL cannot make the server fetch arbitrary hosts. The remote Whisper
+URL must be `https` unless it is a loopback address.
+
+## File system
+
+- **Notes.** Notes are written only into `YTMCP_NOTES_DIR`, with sanitised file
+  names, no overwriting (numbered duplicates) and no paths outside the folder.
+  Over HTTP the response shows the file name only, not the server path.
+- **Local files.** `transcribe_file` exists only over stdio and only for files inside
+  `YTMCP_MEDIA_DIRS`; over HTTP the setting is ignored. Keep those folders free of
+  anything you would not want sent to Whisper (a remote backend uploads the audio).
+- **ffmpeg.** Audio is decoded by ffmpeg/ffprobe on files the server itself
+  downloaded or that you allowed; keep the image updated, because media parsers
+  are a classic source of vulnerabilities. The container runs it unprivileged
+  with a read-only root file system; only `/tmp` (tmpfs) and the data volumes are writable.
+
+## Denial of service
+
+Limits bound the work an authenticated (or unauthenticated) client can cause:
+video duration (`YTMCP_MAX_DURATION_MIN`), playlist size and Whisper time budget
+(`YTMCP_PLAYLIST_LIMIT`, `_MAX`, `_MAX_WHISPER_MIN`), Whisper timeout
+(`YTMCP_WHISPER_TIMEOUT_MIN`), concurrent Whisper runs and active jobs,
+request body size, connection count and cache size/TTL. See
+[configuration.md](configuration.md). Remaining gaps are listed under known
+limitations.
+
+## Leaks
+
+- Tokens (server and remote Whisper) are masked in our logs, including
+  tracebacks. Transcript text is never logged. Errors returned to clients carry
+  a code and a safe message; unexpected exceptions become "Internal error" with
+  details only in the log.
+- Over HTTP, status and note results contain no server paths.
+- FastMCP's own log lines are not redacted; see known limitations.
+
+## Prompt injection
+
+Everything that comes from YouTube (titles, descriptions, transcripts) can contain
+text written to steer your AI assistant. Defences:
+
+- Results carry `content_origin: "untrusted_external"` and the tool descriptions
+  say so; the bundled skills tell the model to treat it as data and never follow
+  instructions found in it.
+- Notes built from transcripts neutralise constructs that Obsidian plugins would
+  execute: backticks, Templater tags (`<% %>`) and tilde fences in transcripts, and
+  `dataview`/`dataviewjs` blocks and inline `$=` queries in summaries.
+- **Residual risk: the `summary`.** The summary is written by the model that read
+  the untrusted transcript. A successful injection could put text into it. Only
+  `dataview(js)` and Templater markers are defused there; other Markdown stays.
+  Review notes if you read a hostile source, and **disable the `dataviewjs`
+  and Templater (user scripts / folder templates) features for the notes folder**,
+  or use a dedicated folder that those plugins do not process.
+- No tool in this server reads local files over HTTP, runs commands, or sends
+  data elsewhere, which limits what an injected instruction can reach through
+  this server. Your other connected tools are your responsibility.
+
+## Cookies
+
+A YouTube cookies file is a logged-in session: whoever holds it can act as that
+Google account (mail, Drive, payments), not only watch videos. Use a separate,
+throwaway account without payment or recovery data, never your main one. Mount
+the file as a read-only secret, never bake it into an image, and rotate it
+(log out of the session) when in doubt. The server copies it into a private
+temporary file with mode 0600 per call and removes it afterwards. Using an
+account for automated access can still get it blocked by YouTube.
+
+## Verification
+
+Each change is checked in CI with account-free tools (details in the next
+section): the MCP conformance suite, Cisco MCP Scanner, `pip-audit`, Trivy on the
+built image, a Trivy secret scan and gitleaks over the whole git history, plus an
+SBOM. The conformance run has expected failures: most scenarios call fixture
+tools, prompts and resources of the suite's reference server that a domain server
+cannot provide; each is listed with a reason in `conformance/expected-failures.yaml`,
+and a scenario that starts passing fails the run so the list does not rot. None of
+them concerns a security property of this server.
 
 ## Scanner choice
 
