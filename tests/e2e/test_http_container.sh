@@ -77,20 +77,28 @@ rc=0
 check "tools/list has get_transcript and hides transcribe_file (HTTP $code)" "$rc"
 
 # (c) runs as UID 10001
-uid="$("${COMPOSE[@]}" exec -T yt-transcript-mcp id -u | tr -d '\r\n')"
-rc=0; [ "$uid" = "10001" ] || rc=1
-check "runs as UID 10001 (got $uid)" "$rc"
-
-# (d) read-only root filesystem
 rc=0
-if "${COMPOSE[@]}" exec -T yt-transcript-mcp touch /app/x >/dev/null 2>&1; then rc=1; fi
-check "touch /app/x fails (read-only rootfs)" "$rc"
+uid="$("${COMPOSE[@]}" exec -T yt-transcript-mcp id -u 2>/dev/null | tr -d '\r\n')" || uid=""
+[ "$uid" = "10001" ] || rc=1
+check "runs as UID 10001 (got '${uid:-exec failed}')" "$rc"
+
+# (d) read-only root filesystem. Each check first proves exec works (container alive), then
+# requires the touch itself to fail with "Read-only file system".
+in_ct() { "${COMPOSE[@]}" exec -T yt-transcript-mcp "$@"; }
+expect_readonly() { # expect_readonly <path> <description>
+  local msg rc=0
+  if ! in_ct true >/dev/null 2>&1; then check "$2 (exec failed)" 1; return; fi
+  msg="$(in_ct sh -c "touch '$1' 2>&1" 2>&1)" && rc=1
+  grep -qi 'read-only file system' <<<"$msg" || rc=1
+  check "$2" "$rc"
+}
+expect_readonly /app/x "touch /app/x fails with Read-only file system"
 # /data/notes is owned by UID 10001 but lives on the rootfs (no volume mounted), so only
 # read_only can make this fail; /data/cache is a volume and must stay writable.
+expect_readonly /data/notes/x "app-owned /data/notes on rootfs is read-only"
 rc=0
-"${COMPOSE[@]}" exec -T yt-transcript-mcp touch /data/cache/ok >/dev/null 2>&1 || rc=1
-if "${COMPOSE[@]}" exec -T yt-transcript-mcp touch /data/notes/x >/dev/null 2>&1; then rc=1; fi
-check "volume /data/cache writable, app-owned /data/notes on rootfs not" "$rc"
+in_ct touch /data/cache/ok >/dev/null 2>&1 || rc=1
+check "volume /data/cache is writable" "$rc"
 
 # (e) foreign Origin -> 403
 out="$(mcp_post "$LIST" -H "Authorization: Bearer $TOKEN" -H 'Origin: https://evil.com')"; code="${out##*$'\n'}"
