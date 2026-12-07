@@ -1,0 +1,31 @@
+---
+title: {{ title | yaml_str }}
+source: {% if videos | length == 1 %}{{ videos[0].url | yaml_str }}{% else %}[{% for v in videos %}{{ v.url | yaml_str }}{% if not loop.last %}, {% endif %}{% endfor %}]{% endif %}
+{% if videos | length == 1 -%}
+channel: {{ videos[0].channel | yaml_str }}
+published: {{ videos[0].published | yaml_str }}
+duration: {{ videos[0].duration | yaml_str }}
+language: {{ videos[0].language | yaml_str }}
+transcription: {{ videos[0].transcription | yaml_str }}
+{% endif -%}
+created: {{ created | yaml_str }}
+tags: [{% for t in tags %}{{ t | yaml_str }}{% if not loop.last %}, {% endif %}{% endfor %}]
+---
+
+# {{ title }}
+
+{% for v in videos -%}
+- [{{ v.title }}]({{ v.url }}){% if v.channel %} - {{ v.channel }}{% endif %}
+
+{% endfor -%}
+## Summary
+
+{{ summary }}
+{% if include_transcript %}
+{% for text in transcripts -%}
+## Transcript{% if videos | length > 1 %}: {{ videos[loop.index0].title }}{% endif %}
+
+{{ text }}
+
+{% endfor -%}
+{% endif %}
