@@ -582,3 +582,25 @@ def test_real_ffmpeg_refuses_concat_renamed_to_wav(tmp_path: Path) -> None:
     )  # relative: allowed by concat safe mode
     with pytest.raises(NotAvailableError):
         TranscriptService._convert(trick, tmp_path / "bad.wav")
+
+
+def test_start_returns_future_for_cache_and_whisper(
+    store: TranscriptStore, queue: WorkQueue
+) -> None:
+    gate = threading.Event()
+    svc = make_service(store, queue, backend=FakeBackend(gate))
+    fut = svc.start(REF, "whisper", "auto")
+    assert not fut.done()  # the Whisper leaf is still waiting: start did not block
+    gate.set()
+    assert fut.result(WAIT).plain_text == "spoken words"
+    hit = svc.start(REF, "auto", "auto")
+    assert hit.done() and hit.result().source == "whisper-fake/tiny"
+
+
+def test_start_file_returns_future(
+    store: TranscriptStore, queue: WorkQueue, media: Path, tools: FakeTools
+) -> None:
+    f = media / "talk.mp3"
+    f.write_bytes(b"ID3")
+    fut = file_service(store, queue, media).start_file(str(f), "auto")
+    assert fut.result(WAIT).title == "talk.mp3"

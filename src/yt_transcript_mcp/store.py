@@ -173,7 +173,7 @@ class TranscriptStore:
         return self.get(video_id, "auto", "auto")
 
     def count(self) -> int:
-        return sum(1 for _ in self._entries())
+        return count_entries(self._root)
 
     def prune(self) -> int:
         """Drop entries older than the TTL, then the oldest ones above the size limit."""
@@ -204,9 +204,6 @@ class TranscriptStore:
                         pass
         return removed
 
-    def _entries(self) -> list[Path]:
-        return [p for p in self._dir.glob("*/*.json") if not p.name.startswith(_TMP_PREFIX)]
-
     @staticmethod
     def _load(path: Path, ttl_s: int) -> Transcript | None:
         try:
@@ -228,6 +225,12 @@ class TranscriptStore:
             logger.warning("dropping corrupt cache entry: %s/%s", path.parent.name, path.name)
             path.unlink(missing_ok=True)
             return None
+
+
+def count_entries(root: Path) -> int:
+    """Number of cached transcripts under ``root``, read-only (no pruning, no work/ cleanup)."""
+    folder = root / "transcripts"
+    return sum(1 for p in folder.glob("*/*.json") if not p.name.startswith(_TMP_PREFIX))
 
 
 def _mtime_or_zero(path: Path) -> float:

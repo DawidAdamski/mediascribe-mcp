@@ -69,7 +69,10 @@ class WorkQueue:
         with self._lock:
             shared = self._inflight.get(key)
             if shared is None or shared.done():
-                shared = self._pool.submit(self._guarded, fn)
+                try:
+                    shared = self._pool.submit(self._guarded, fn)
+                except RuntimeError:  # the pool has been shut down
+                    raise BusyError("Server is shutting down") from None
                 self._inflight[key] = shared
                 created = True
         if created:
@@ -147,10 +150,13 @@ class JobRegistry:
         self._jobs: dict[str, JobState] = {}
         self._finished: deque[str] = deque()
         self._running = 0
+        self._closed = False
         self._seq = itertools.count(1)
 
     def start(self, kind: JobKind, fn: Callable[[ProgressFn], dict[str, Any]]) -> str:
         with self._lock:
+            if self._closed:
+                raise BusyError("Server is shutting down")
             if self._running >= self._max_active:
                 raise BusyError("Server is busy, try again later")
             job_id = secrets.token_hex(8)
@@ -180,6 +186,12 @@ class JobRegistry:
                 self._running -= 1
             raise
         return job_id
+
+    def shutdown(self) -> None:
+        """Refuse new jobs. Running coordinators are daemon threads; their next
+        leaf submission fails once the ``WorkQueue`` is shut down too."""
+        with self._lock:
+            self._closed = True
 
     def status(self, job_id: str) -> JobState | None:
         with self._lock:

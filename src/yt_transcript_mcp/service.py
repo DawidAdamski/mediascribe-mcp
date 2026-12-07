@@ -15,6 +15,7 @@ import hashlib
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -75,6 +76,12 @@ def _run_tool(cmd: list[str], timeout_s: float) -> tuple[int, str, str]:
         out.decode("utf-8", errors="replace"),
         err.decode("utf-8", errors="replace"),
     )
+
+
+def _done(t: Transcript) -> Future[Transcript]:
+    fut: Future[Transcript] = Future()
+    fut.set_result(t)
+    return fut
 
 
 def _now() -> str:
@@ -149,11 +156,23 @@ class TranscriptService:
         lang: str,
         progress: ProgressFn | None = None,
     ) -> Transcript:
+        """Blocking variant of ``start``; for coordinator threads, never an event loop."""
+        return self.start(ref, mode, lang, progress).result()
+
+    def start(
+        self,
+        ref: YouTubeRef,
+        mode: Mode,
+        lang: str,
+        progress: ProgressFn | None = None,
+    ) -> Future[Transcript]:
+        """Cache, metadata and captions run here (blocking, seconds); a Whisper run
+        is handed to the work queue and its Future returned without waiting."""
         vid = _video_id(ref)
         lang = check_lang(lang)  # normalised: "EN" and "en" share cache and queue key
         cached = self._store.get(vid, mode, lang)
         if cached is not None:
-            return cached
+            return _done(cached)
 
         meta, info = self._yt.video_meta(ref)
         if mode != "whisper":
@@ -164,7 +183,7 @@ class TranscriptService:
                 t = self._transcript(ref, meta, _valid_lang(caps.language), caps.source)
                 t.plain_text, t.timed_text = plain, timed
                 self._store.put(t)
-                return t
+                return _done(t)
             if mode == "captions":
                 raise NotAvailableError("This video has no captions; use mode='auto' or 'whisper'")
 
@@ -197,11 +216,17 @@ class TranscriptService:
             self._store.put(t)
             return t
 
-        return self._queue.run(f"{vid}|whisper|{lang}", leaf).result()
+        return self._queue.run(f"{vid}|whisper|{lang}", leaf)
 
     def transcribe_file(
         self, path: str, lang: str, progress: ProgressFn | None = None
     ) -> Transcript:
+        """Blocking variant of ``start_file``."""
+        return self.start_file(path, lang, progress).result()
+
+    def start_file(
+        self, path: str, lang: str, progress: ProgressFn | None = None
+    ) -> Future[Transcript]:
         """Transcribe a local media file inside one of ``media_dirs``.
 
         Order matters: the allowlist is checked on the resolved path (symlinks
@@ -238,7 +263,7 @@ class TranscriptService:
         file_id = "file-" + digest[:12]
         cached = self._store.get(file_id, "whisper", lang)
         if cached is not None:
-            return cached
+            return _done(cached)
 
         def leaf() -> Transcript:
             hit = self._store.get(file_id, "whisper", lang)
@@ -273,7 +298,7 @@ class TranscriptService:
             self._store.put(t)
             return t
 
-        return self._queue.run(f"{file_id}|whisper|{lang}", leaf).result()
+        return self._queue.run(f"{file_id}|whisper|{lang}", leaf)
 
     @staticmethod
     def _probe_duration(src: Path) -> int | None:

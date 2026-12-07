@@ -275,3 +275,21 @@ def test_status_returns_snapshot() -> None:
 
 def test_unknown_job() -> None:
     assert JobRegistry(10).status("nope") is None
+
+
+def test_run_after_shutdown_is_user_facing() -> None:
+    from yt_transcript_mcp.errors import BusyError
+
+    q = WorkQueue(1)
+    q.shutdown()
+    with pytest.raises(BusyError):
+        q.run("k", lambda: 1)
+
+
+def test_registry_refuses_after_shutdown() -> None:
+    from yt_transcript_mcp.errors import BusyError
+
+    reg = JobRegistry(max_active=2)
+    reg.shutdown()
+    with pytest.raises(BusyError):
+        reg.start("transcript", lambda progress: {})
