@@ -7,7 +7,10 @@ text is available as the prompts listed in [clients.md](clients.md).
 
 All three treat transcripts, titles and descriptions as untrusted data, get
 transcripts only through this server's tools, and pass `[not_available]` errors
-(with their cookie hint) to the user unchanged.
+(with their cookie hint) to the user unchanged. They pass a Whisper `model` only
+when you ask for one ("transcribe it with the small model"), choosing from the
+`whisper_models` that `server_status` reports (see
+[configuration](configuration.md#per-request-whisper-models)).
 
 ## youtube-video
 

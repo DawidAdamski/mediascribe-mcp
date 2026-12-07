@@ -41,7 +41,7 @@ from starlette.responses import JSONResponse, Response
 from . import __version__
 from .auth import SingleTokenVerifier
 from .captions import fmt_ts, paginate
-from .config import Settings
+from .config import MODEL_NAME_PATTERN, Settings
 from .errors import (
     InternalError,
     InvalidUrlError,
@@ -65,10 +65,10 @@ from .models import (
     VideoInfoResult,
 )
 from .notes import load_template, neutralize, render_note, write_note
-from .service import Mode, TranscriptService
+from .service import Mode, TranscriptService, model_filter
 from .store import Transcript, TranscriptStore, check_id, count_entries
 from .urls import VIDEO_ID_RE, YouTubeRef, parse_youtube_url, video_ref
-from .whisper import WhisperBackend, select_backend
+from .whisper import WhisperBackend, allowed_models, select_backend
 from .youtube import PlaylistEntry, PlaylistMeta, YouTubeClient, is_live
 
 UNTRUSTED_NOTE = (
@@ -104,6 +104,15 @@ Lang = Annotated[
 Offset = Annotated[int, Field(ge=0, description="Character offset of the page (next_offset)")]
 Limit = Annotated[int, Field(ge=0, description="Max videos; 0 = server default")]
 ModeArg = Literal["auto", "captions", "whisper"]
+ModelArg = Annotated[
+    Annotated[str, Field(pattern=MODEL_NAME_PATTERN, max_length=200)] | None,
+    Field(
+        description=(
+            "Whisper model for this request, one of server_status.whisper_models; "
+            "omit for the server default. Only used when Whisper runs."
+        )
+    ),
+]
 Tag = Annotated[str, Field(pattern=r"^[\w/-]{1,50}$")]
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -237,7 +246,10 @@ def _page(t: Transcript, *, timestamps: bool, offset: int, cached: bool) -> Tran
 
 
 def build_status(
-    settings: Settings, backend_name: str | None, cached_transcripts: int
+    settings: Settings,
+    backend_name: str | None,
+    cached_transcripts: int,
+    whisper_models: list[str] | None = None,
 ) -> StatusResult:
     stdio = settings.transport == "stdio"
     limits = {
@@ -259,6 +271,7 @@ def build_status(
         transport=settings.transport,
         whisper_backend=backend_name,
         whisper_warning=None if backend_name else NO_WHISPER_WARNING,
+        whisper_models=list(whisper_models or []),
         ffmpeg=shutil.which("ffmpeg") is not None,
         yt_dlp_version=yt_dlp.version.__version__,
         cookies=(
@@ -277,7 +290,10 @@ def doctor_status(settings: Settings) -> StatusResult:
     """Status for ``mediascribe doctor``: read-only, no running server needed."""
     backend = select_backend(settings)
     return build_status(
-        settings, backend.name if backend else None, count_entries(settings.cache_dir)
+        settings,
+        backend.name if backend else None,
+        count_entries(settings.cache_dir),
+        allowed_models(settings, backend),
     )
 
 
@@ -341,7 +357,12 @@ class _Playlists:
         )
 
     def run_blocking(
-        self, pm: PlaylistMeta, mode: Mode, lang: str, progress: ProgressFn
+        self,
+        pm: PlaylistMeta,
+        mode: Mode,
+        lang: str,
+        progress: ProgressFn,
+        model: str | None = None,
     ) -> PlaylistIndex:
         """Coordinator body for ``start_job`` (runs in its own thread, outside the pool)."""
         items = self.pending(pm)
@@ -350,21 +371,28 @@ class _Playlists:
             item.status = "running"
             outcome: Transcript | Exception
             try:
-                outcome = self._service.get(video_ref(entry.video_id), mode, lang)
+                outcome = self._service.get(video_ref(entry.video_id), mode, lang, model=model)
             except Exception as exc:
                 outcome = exc
             self.finish(item, outcome)
         return self.index(pm, items)
 
     async def run_async(
-        self, pm: PlaylistMeta, mode: Mode, lang: str, progress: Progress
+        self,
+        pm: PlaylistMeta,
+        mode: Mode,
+        lang: str,
+        progress: Progress,
+        model: str | None = None,
     ) -> PlaylistIndex:
         items = self.pending(pm)
         for item, entry in zip(items, pm.entries, strict=True):
             await progress.set_message(f"{item.index}/{len(items)}: {entry.video_id}")
             item.status = "running"
             outcome: Transcript | Exception
-            start = functools.partial(self._service.start, video_ref(entry.video_id), mode, lang)
+            start = functools.partial(
+                self._service.start, video_ref(entry.video_id), mode, lang, model=model
+            )
             try:
                 outcome = await _await_transcript(start)
             except Exception as exc:
@@ -555,7 +583,8 @@ def build_server(
         description=_describe(
             "Transcript of one video, paginated: captions first, Whisper as a fallback "
             "(mode='auto'). If has_more is true, call again with offset=next_offset. "
-            "Whisper can take minutes; clients without background tasks should use start_job."
+            "Whisper can take minutes; clients without background tasks should use start_job. "
+            "model picks one of the server's allowed Whisper models."
         ),
         annotations=_annotations(
             read_only=False, open_world=True, idempotent=True, title="Get transcript"
@@ -567,13 +596,15 @@ def build_server(
         lang: Lang = "auto",
         timestamps: bool = False,
         offset: Offset = 0,
+        model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
     ) -> TranscriptPage:
         ref = _video(url)
         lang = lang.lower()
-        cached = await anyio.to_thread.run_sync(lambda: service.peek(ref, mode, lang))
+        model = service.check_model(model)
+        cached = await anyio.to_thread.run_sync(lambda: service.peek(ref, mode, lang, model))
         bridge = make_progress_bridge(progress)
-        t = await _await_transcript(lambda: service.start(ref, mode, lang, bridge))
+        t = await _await_transcript(lambda: service.start(ref, mode, lang, bridge, model))
         return _page(t, timestamps=timestamps, offset=offset, cached=cached is not None)
 
     @tool(
@@ -638,14 +669,16 @@ def build_server(
         mode: ModeArg = "captions",
         lang: Lang = "auto",
         limit: Limit = 0,
+        model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
     ) -> PlaylistIndex:
         ref = _playlist(url)
         lang = lang.lower()
+        model = service.check_model(model)
         # Shares the max_active_jobs cap with start_job coordinators.
         with jobs.reserve():
             pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit))
-            return await playlists.run_async(pm, mode, lang, progress)
+            return await playlists.run_async(pm, mode, lang, progress, model)
 
     @tool(
         description=(
@@ -663,15 +696,22 @@ def build_server(
         mode: ModeArg | None = None,
         lang: Lang = "auto",
         limit: Limit = 0,
+        model: ModelArg = None,
     ) -> JobStarted:
         lang = lang.lower()
+        model = service.check_model(model)
         if kind == "transcript":
             ref = _video(url)
             vmode: Mode = mode or "auto"
 
             def transcript_job(progress: ProgressFn) -> dict[str, Any]:
-                t = service.get(ref, vmode, lang, progress=progress)
-                return {"video_id": t.video_id, "mode": vmode, "lang": t.language.lower()}
+                t = service.get(ref, vmode, lang, progress=progress, model=model)
+                return {
+                    "video_id": t.video_id,
+                    "mode": vmode,
+                    "lang": t.language.lower(),
+                    "model": model,
+                }
 
             job_id = jobs.start("transcript", transcript_job)
         else:
@@ -681,7 +721,7 @@ def build_server(
             pm = playlists.plan(pref, pmode, limit)
 
             def playlist_job(progress: ProgressFn) -> dict[str, Any]:
-                return playlists.run_blocking(pm, pmode, lang, progress).model_dump()
+                return playlists.run_blocking(pm, pmode, lang, progress, model).model_dump()
 
             job_id = jobs.start("playlist", playlist_job)
         return JobStarted(job_id=job_id, hint=JOB_HINT)
@@ -721,7 +761,7 @@ def build_server(
             result.playlist = PlaylistIndex.model_validate(state.result)
             return result
         r = state.result
-        t = cache.get(r["video_id"], r["mode"], r["lang"])
+        t = cache.get(r["video_id"], r["mode"], r["lang"], model_filter(r.get("model")))
         if t is None:
             result.status = "error"
             result.error_code = NotCachedError.code
@@ -790,7 +830,8 @@ def build_server(
             task=True,
             description=_describe(
                 "Transcribe a local audio or video file with Whisper (only files inside the "
-                "configured media folders). Paginated like get_transcript."
+                "configured media folders). Paginated like get_transcript; model picks one "
+                "of the server's allowed Whisper models."
             ),
             annotations=_annotations(
                 read_only=False, open_world=False, idempotent=True, title="Transcribe file"
@@ -801,21 +842,27 @@ def build_server(
             lang: Lang = "auto",
             timestamps: bool = False,
             offset: Offset = 0,
+            model: ModelArg = None,
             progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
         ) -> TranscriptPage:
             lang = lang.lower()
             bridge = make_progress_bridge(progress)
-            t = await _await_transcript(lambda: service.start_file(path, lang, bridge))
+            t = await _await_transcript(lambda: service.start_file(path, lang, bridge, model))
             return _page(t, timestamps=timestamps, offset=offset, cached=False)
 
     @tool(
-        description="Server version, Whisper backend, limits and cache size.",
+        description=(
+            "Server version, Whisper backend and the models a request may choose "
+            "(whisper_models, default first), limits and cache size."
+        ),
         annotations=_annotations(
             read_only=True, open_world=False, idempotent=True, title="Server status"
         ),
     )
     def server_status() -> StatusResult:
-        return build_status(settings, backend.name if backend else None, cache.count())
+        return build_status(
+            settings, backend.name if backend else None, cache.count(), service.allowed_models
+        )
 
     def transcript_resource(video_id: str) -> str:
         t = cache.best(check_id(video_id))

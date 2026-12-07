@@ -5,6 +5,10 @@
 - `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER`: read YouTube cookies from a local
   browser profile (yt-dlp `--cookies-from-browser` syntax). Local stdio only;
   refused over HTTP, in a container and together with `MEDIASCRIBE_YTDLP_COOKIES_FILE`.
+- Per-request Whisper model: optional `model` argument on `get_transcript`,
+  `transcribe_file`, `transcribe_playlist` and `start_job`, limited to the default
+  model plus `MEDIASCRIBE_WHISPER_MODELS` (`[invalid_argument]` otherwise);
+  `server_status` lists them as `whisper_models`. Whisper queue keys include the model.
 
 ## [0.1.0]
 

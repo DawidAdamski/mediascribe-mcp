@@ -105,11 +105,14 @@ class LocalBackend:
         self.compute = compute
         self._cmd = list(cmd) if cmd is not None else list(WORKER_CMD)
 
-    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+    def transcribe(
+        self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+    ) -> WhisperResult:
+        """``model`` overrides the default; the caller has checked it against the allowlist."""
         request = json.dumps(
             {
                 "engine": self.engine,
-                "model": self.model,
+                "model": model or self.model,
                 "device": self.device,
                 "compute": self.compute,
                 "audio": str(audio),

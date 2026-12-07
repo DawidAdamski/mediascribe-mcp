@@ -29,6 +29,10 @@ from .logging_setup import logger
 from .templating import make_environment
 
 ENV_PREFIX = "MEDIASCRIBE_"
+# Model names and Hugging Face repo ids ("org/name"); also bounds the tools' `model`
+# (no look-around: pydantic-core's regex engine does not support it).
+MODEL_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
+MODEL_NAME_RE = re.compile(MODEL_NAME_PATTERN)
 _ENV_MAP: ContextVar[Mapping[str, str]] = ContextVar("_ENV_MAP")
 
 
@@ -68,6 +72,8 @@ class Settings(BaseSettings):
 
     whisper_backend: Literal["auto", "mlx", "faster", "remote", "off"] = "auto"
     whisper_model: str = "large-v3-turbo"
+    # Extra models a client may pick per request (besides the default model).
+    whisper_models: Annotated[list[str], NoDecode] = Field(default_factory=list)
     whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
     whisper_compute: str | None = None
     whisper_remote_url: HttpUrl | None = None
@@ -109,10 +115,18 @@ class Settings(BaseSettings):
         # Only the explicitly supplied mapping; os.environ is not consulted here.
         return (_MapSource(settings_cls, _ENV_MAP.get(os.environ)),)
 
-    @field_validator("allowed_origins", "note_default_tags", mode="before")
+    @field_validator("allowed_origins", "note_default_tags", "whisper_models", mode="before")
     @classmethod
     def _split_commas(cls, v: Any) -> Any:
         return _split(v, ",")
+
+    @field_validator("whisper_models", mode="after")
+    @classmethod
+    def _check_models(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if not MODEL_NAME_RE.fullmatch(name) or ".." in name:
+                raise ValueError(f"invalid model name {name!r}")
+        return list(dict.fromkeys(v))
 
     @field_validator("media_dirs", mode="before")
     @classmethod

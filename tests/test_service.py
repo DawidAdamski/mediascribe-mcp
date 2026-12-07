@@ -14,6 +14,7 @@ from mediascribe_mcp.config import Settings, load_settings
 from mediascribe_mcp.errors import (
     FeatureDisabledError,
     InternalError,
+    InvalidArgumentError,
     LimitExceededError,
     NotAvailableError,
     PathNotAllowedError,
@@ -77,22 +78,27 @@ class FakeYT:
 
 class FakeBackend:
     name = "fake"
+    model = "tiny"
 
     def __init__(self, gate: threading.Event | None = None) -> None:
         self.calls: list[tuple[Path, str, int]] = []
+        self.models: list[str | None] = []
         self.entered = threading.Event()
         self._gate = gate
 
-    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+    def transcribe(
+        self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+    ) -> WhisperResult:
         assert audio.is_file()
         self.calls.append((audio, lang, timeout_s))
+        self.models.append(model)
         self.entered.set()
         if self._gate is not None:
             assert self._gate.wait(WAIT)
         return WhisperResult(
             segments=[Segment(0.0, "spoken words")],
             language="en" if lang == "auto" else lang,
-            source="whisper-fake/tiny",
+            source=f"whisper-fake/{model or self.model}",
         )
 
 
@@ -307,7 +313,9 @@ def test_progress_stages(store: TranscriptStore, queue: WorkQueue) -> None:
 
 def test_empty_whisper_result_not_cached(store: TranscriptStore, queue: WorkQueue) -> None:
     class Silent(FakeBackend):
-        def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+        def transcribe(
+            self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+        ) -> WhisperResult:
             return WhisperResult([], "en", "whisper-fake/tiny")
 
     svc = make_service(store, queue, backend=Silent())
@@ -318,7 +326,9 @@ def test_empty_whisper_result_not_cached(store: TranscriptStore, queue: WorkQueu
 
 def test_invalid_detected_language_normalised(store: TranscriptStore, queue: WorkQueue) -> None:
     class Verbose(FakeBackend):
-        def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+        def transcribe(
+            self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+        ) -> WhisperResult:
             return WhisperResult([Segment(0.0, "x")], "english", "whisper-remote/whisper-1")
 
     svc = make_service(store, queue, backend=Verbose())
@@ -327,7 +337,9 @@ def test_invalid_detected_language_normalised(store: TranscriptStore, queue: Wor
 
 def test_leaf_error_has_no_transcript_text(store: TranscriptStore, queue: WorkQueue) -> None:
     class Broken(FakeBackend):
-        def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+        def transcribe(
+            self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+        ) -> WhisperResult:
             raise RuntimeError("secret transcript words")
 
     svc = make_service(store, queue, backend=Broken())
@@ -528,7 +540,7 @@ def test_queue_key_uses_normalised_lang(store: TranscriptStore, queue: WorkQueue
     svc = make_service(store, queue, backend=backend)
     svc.get(REF, "whisper", "EN")
     svc.get(REF, "whisper", "en")
-    assert keys == [f"{VID}|whisper|en"]
+    assert keys == [f"{VID}|whisper|en|tiny"]
     assert backend.calls[0][1] == "en"
     assert len(backend.calls) == 1
 
@@ -548,7 +560,7 @@ def test_file_queue_key_uses_normalised_lang(
     f.write_bytes(b"x")
     svc = file_service(store, queue, media)
     svc.transcribe_file(str(f), "PL")
-    assert keys[0].endswith("|whisper|pl")
+    assert keys[0].endswith("|whisper|pl|tiny")
 
 
 def test_format_whitelist_args(
@@ -604,3 +616,109 @@ def test_start_file_returns_future(
     f.write_bytes(b"ID3")
     fut = file_service(store, queue, media).start_file(str(f), "auto")
     assert fut.result(WAIT).title == "talk.mp3"
+
+
+# --- per-request Whisper model ------------------------------------------------
+
+
+def model_service(
+    store: TranscriptStore,
+    queue: WorkQueue,
+    yt: FakeYT | None = None,
+    backend: FakeBackend | None = None,
+    **env: str,
+) -> TranscriptService:
+    cfg = settings(whisper_models="small, medium,small", **env)
+    return make_service(store, queue, yt=yt, backend=backend, cfg=cfg)
+
+
+def test_allowed_models(store: TranscriptStore, queue: WorkQueue) -> None:
+    svc = model_service(store, queue)
+    assert svc.allowed_models == ["tiny", "small", "medium"]
+    assert make_service(store, queue).allowed_models == ["tiny"]
+    assert make_service(store, queue, no_backend=True).allowed_models == []
+
+
+@pytest.mark.parametrize("bad", ["large-v3", "openai/whisper-large-v3", "../x", "TINY"])
+def test_unknown_model_rejected(store: TranscriptStore, queue: WorkQueue, bad: str) -> None:
+    backend = FakeBackend()
+    svc = model_service(store, queue, backend=backend)
+    with pytest.raises(InvalidArgumentError) as info:
+        svc.get(REF, "whisper", "auto", model=bad)
+    assert info.value.code == "invalid_argument"
+    assert "tiny, small, medium" in info.value.message
+    assert backend.calls == []
+
+
+def test_model_without_backend_disabled(store: TranscriptStore, queue: WorkQueue) -> None:
+    svc = make_service(store, queue, no_backend=True)
+    with pytest.raises(FeatureDisabledError):
+        svc.get(REF, "auto", "auto", model="tiny")
+
+
+def test_model_passed_to_backend_and_recorded(store: TranscriptStore, queue: WorkQueue) -> None:
+    backend = FakeBackend()
+    svc = model_service(store, queue, backend=backend)
+    t = svc.get(REF, "whisper", "en", model="small")
+    assert backend.models == ["small"]
+    assert t.source == "whisper-fake/small"
+
+
+def test_cached_whisper_of_other_model_not_reused(store: TranscriptStore, queue: WorkQueue) -> None:
+    backend = FakeBackend()
+    svc = model_service(store, queue, backend=backend)
+    svc.get(REF, "whisper", "en")  # default model
+    assert backend.models == [None]
+    # Explicit other model: the cached default-model result does not count.
+    assert svc.peek(REF, "whisper", "en", model="small") is None
+    assert svc.get(REF, "whisper", "en", model="small").source == "whisper-fake/small"
+    assert backend.models == [None, "small"]
+    # Same model again: cache hit.
+    svc.get(REF, "whisper", "en", model="small")
+    assert len(backend.models) == 2
+    # Model omitted: any cached Whisper result is fine.
+    assert svc.get(REF, "auto", "en").source == "whisper-fake/small"
+    assert len(backend.models) == 2
+    # Explicit default model matches a result recorded with it.
+    svc.get(REF, "whisper", "en", model="tiny")
+    assert backend.models[-1] == "tiny"
+    svc.get(REF, "whisper", "en", model="tiny")
+    assert len(backend.models) == 3
+
+
+def test_captions_satisfy_explicit_model(store: TranscriptStore, queue: WorkQueue) -> None:
+    backend = FakeBackend()
+    svc = model_service(store, queue, yt=FakeYT(captions=CAPTIONS), backend=backend)
+    t = svc.get(REF, "auto", "auto", model="medium")
+    assert t.source == "youtube-captions-manual" and backend.calls == []
+
+
+def test_queue_key_includes_model(store: TranscriptStore, queue: WorkQueue) -> None:
+    keys: list[str] = []
+    real_run = queue.run
+
+    def spy(key: str, fn: Any) -> Any:
+        keys.append(key)
+        return real_run(key, fn)
+
+    queue.run = spy  # type: ignore[method-assign]
+    svc = model_service(store, queue)
+    svc.get(REF, "whisper", "en")
+    svc.get(REF, "whisper", "en", model="medium")
+    assert keys == [f"{VID}|whisper|en|tiny", f"{VID}|whisper|en|medium"]
+
+
+def test_file_model(
+    store: TranscriptStore, queue: WorkQueue, media: Path, tools: FakeTools
+) -> None:
+    f = media / "a.mp3"
+    f.write_bytes(b"x")
+    backend = FakeBackend()
+    cfg = settings(media_dirs=str(media), whisper_models="small")
+    svc = make_service(store, queue, backend=backend, cfg=cfg)
+    assert svc.transcribe_file(str(f), "en").source == "whisper-fake/tiny"
+    assert svc.transcribe_file(str(f), "en", model="small").source == "whisper-fake/small"
+    svc.transcribe_file(str(f), "en", model="small")
+    assert backend.models == [None, "small"]
+    with pytest.raises(InvalidArgumentError):
+        svc.transcribe_file(str(f), "en", model="large-v3")

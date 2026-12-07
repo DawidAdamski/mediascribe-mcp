@@ -1,9 +1,14 @@
 """Transcript service: cache, then captions, then Whisper through the work queue.
 
 Captions and cache hits never touch the ``WorkQueue``; only Whisper runs (one
-download + transcription per video and language) do. The queue key is
-``"<id>|whisper|<lang>"`` for every mode, so a concurrent ``mode="auto"`` and
-``mode="whisper"`` request for the same uncaptioned video share one run.
+download + transcription per video, language and model) do. The queue key is
+``"<id>|whisper|<lang>|<model>"`` for every mode, so a concurrent ``mode="auto"``
+and ``mode="whisper"`` request for the same uncaptioned video share one run.
+
+A request may pick a Whisper model from the allowlist (``allowed_models``). An
+explicit ``model`` is satisfied only by a cached Whisper result of that model
+(``source`` "whisper-<engine>/<model>"); without one, any cached Whisper result
+will do. Captions always satisfy a ``mode="auto"`` request, whatever the model.
 
 Exceptions raised here (and by the leaves) never carry transcript text: they
 may be logged.
@@ -15,6 +20,7 @@ import hashlib
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +30,7 @@ from .captions import Segment, to_plain, to_timed
 from .config import Settings
 from .errors import (
     FeatureDisabledError,
+    InvalidArgumentError,
     InvalidUrlError,
     LimitExceededError,
     NotAvailableError,
@@ -32,9 +39,9 @@ from .errors import (
 )
 from .jobs import ProgressFn, WorkQueue
 from .logging_setup import logger
-from .store import LANG_RE, Transcript, TranscriptStore, check_lang
+from .store import LANG_RE, Transcript, TranscriptStore, check_lang, kind_of
 from .urls import VIDEO_ID_RE, YouTubeRef
-from .whisper import WhisperBackend
+from .whisper import WhisperBackend, allowed_models, model_of
 from .whisper.local import communicate_or_kill
 from .youtube import VideoMeta, YouTubeClient, is_live
 
@@ -116,6 +123,18 @@ def _valid_lang(code: str) -> str:
     return UNKNOWN_LANG
 
 
+def model_filter(model: str | None) -> Callable[[Transcript], bool] | None:
+    """Cache filter for an explicit ``model``: captions pass, Whisper results only
+    when they were made with that model. ``None`` (no model asked) accepts all."""
+    if model is None:
+        return None
+
+    def accept(t: Transcript) -> bool:
+        return kind_of(t.source) != "whisper" or model_of(t.source) == model
+
+    return accept
+
+
 def _texts(segments: list[Segment]) -> tuple[str, str]:
     if not segments:
         raise NotAvailableError("Transcription produced no text")
@@ -138,6 +157,28 @@ class TranscriptService:
         self._queue = queue
 
     @property
+    def allowed_models(self) -> list[str]:
+        """Models a request may pick; the first is the default."""
+        return allowed_models(self._settings, self._whisper)
+
+    def check_model(self, model: str | None) -> str | None:
+        """Validate a requested model against the allowlist (never arbitrary repos)."""
+        if model is None:
+            return None
+        allowed = self.allowed_models
+        if not allowed:
+            raise FeatureDisabledError("Whisper transcription is disabled on this server")
+        if model not in allowed:
+            raise InvalidArgumentError(
+                f"Unknown Whisper model; allowed models: {', '.join(allowed)}"
+            )
+        return model
+
+    def _queue_key(self, item_id: str, lang: str, model: str | None) -> str:
+        default = self.allowed_models[0] if self.allowed_models else ""
+        return f"{item_id}|whisper|{lang}|{model or default}"
+
+    @property
     def _max_duration_s(self) -> int:
         return self._settings.max_duration_min * 60
 
@@ -145,9 +186,11 @@ class TranscriptService:
     def _timeout_s(self) -> int:
         return self._settings.whisper_timeout_min * 60
 
-    def peek(self, ref: YouTubeRef, mode: str, lang: str) -> Transcript | None:
+    def peek(
+        self, ref: YouTubeRef, mode: str, lang: str, model: str | None = None
+    ) -> Transcript | None:
         """Cache lookup only; no network, no queue."""
-        return self._store.get(_video_id(ref), mode, lang)
+        return self._store.get(_video_id(ref), mode, lang, model_filter(model))
 
     def get(
         self,
@@ -155,9 +198,10 @@ class TranscriptService:
         mode: Mode,
         lang: str,
         progress: ProgressFn | None = None,
+        model: str | None = None,
     ) -> Transcript:
         """Blocking variant of ``start``; for coordinator threads, never an event loop."""
-        return self.start(ref, mode, lang, progress).result()
+        return self.start(ref, mode, lang, progress, model).result()
 
     def start(
         self,
@@ -165,12 +209,15 @@ class TranscriptService:
         mode: Mode,
         lang: str,
         progress: ProgressFn | None = None,
+        model: str | None = None,
     ) -> Future[Transcript]:
         """Cache, metadata and captions run here (blocking, seconds); a Whisper run
         is handed to the work queue and its Future returned without waiting."""
         vid = _video_id(ref)
         lang = check_lang(lang)  # normalised: "EN" and "en" share cache and queue key
-        cached = self._store.get(vid, mode, lang)
+        model = self.check_model(model)
+        accept = model_filter(model)
+        cached = self._store.get(vid, mode, lang, accept)
         if cached is not None:
             return _done(cached)
 
@@ -202,30 +249,38 @@ class TranscriptService:
 
         def leaf() -> Transcript:
             # Recheck inside the leaf: a run that just finished may have filled the cache.
-            hit = self._store.get(vid, "whisper", lang)
+            hit = self._store.get(vid, "whisper", lang, accept)
             if hit is not None:
                 return hit
             _report(progress, "downloading audio")
             with tempfile.TemporaryDirectory(dir=self._store.work_dir(), prefix="dl-") as td:
                 audio = self._yt.download_audio(ref, Path(td), self._max_duration_s)
                 _report(progress, "transcribing")
-                result = whisper.transcribe(audio, lang, timeout_s=self._timeout_s)
+                result = whisper.transcribe(audio, lang, timeout_s=self._timeout_s, model=model)
             plain, timed = _texts(result.segments)
             t = self._transcript(ref, meta, _lang_key(result.language, lang), result.source)
             t.plain_text, t.timed_text = plain, timed
             self._store.put(t)
             return t
 
-        return self._queue.run(f"{vid}|whisper|{lang}", leaf)
+        return self._queue.run(self._queue_key(vid, lang, model), leaf)
 
     def transcribe_file(
-        self, path: str, lang: str, progress: ProgressFn | None = None
+        self,
+        path: str,
+        lang: str,
+        progress: ProgressFn | None = None,
+        model: str | None = None,
     ) -> Transcript:
         """Blocking variant of ``start_file``."""
-        return self.start_file(path, lang, progress).result()
+        return self.start_file(path, lang, progress, model).result()
 
     def start_file(
-        self, path: str, lang: str, progress: ProgressFn | None = None
+        self,
+        path: str,
+        lang: str,
+        progress: ProgressFn | None = None,
+        model: str | None = None,
     ) -> Future[Transcript]:
         """Transcribe a local media file inside one of ``media_dirs``.
 
@@ -243,6 +298,8 @@ class TranscriptService:
         if whisper is None:
             raise FeatureDisabledError("Whisper transcription is disabled on this server")
         lang = check_lang(lang)
+        model = self.check_model(model)
+        accept = model_filter(model)
         try:
             resolved = Path(path).expanduser().resolve(strict=False)
             roots = [d.expanduser().resolve(strict=False) for d in self._settings.media_dirs]
@@ -263,12 +320,12 @@ class TranscriptService:
 
         digest = hashlib.sha256(f"{resolved}|{st.st_mtime_ns}".encode()).hexdigest()
         file_id = "file-" + digest[:12]
-        cached = self._store.get(file_id, "whisper", lang)
+        cached = self._store.get(file_id, "whisper", lang, accept)
         if cached is not None:
             return _done(cached)
 
         def leaf() -> Transcript:
-            hit = self._store.get(file_id, "whisper", lang)
+            hit = self._store.get(file_id, "whisper", lang, accept)
             if hit is not None:
                 return hit
             duration = self._probe_duration(resolved)
@@ -282,7 +339,7 @@ class TranscriptService:
                 wav = Path(td) / "audio.wav"
                 self._convert(resolved, wav)
                 _report(progress, "transcribing")
-                result = whisper.transcribe(wav, lang, timeout_s=self._timeout_s)
+                result = whisper.transcribe(wav, lang, timeout_s=self._timeout_s, model=model)
             plain, timed = _texts(result.segments)
             t = Transcript(
                 video_id=file_id,
@@ -300,7 +357,7 @@ class TranscriptService:
             self._store.put(t)
             return t
 
-        return self._queue.run(f"{file_id}|whisper|{lang}", leaf)
+        return self._queue.run(self._queue_key(file_id, lang, model), leaf)
 
     @staticmethod
     def _probe_duration(src: Path) -> int | None:

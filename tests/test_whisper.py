@@ -220,6 +220,46 @@ def test_remote_deletes_compressed_file_next_to_input(tmp_path: Path) -> None:
     assert made and not made[0].exists() and audio.exists()
 
 
+def test_local_model_override_in_request() -> None:
+    code = (
+        "import json, sys; req = json.loads(sys.stdin.read()); "
+        "print(json.dumps({'segments': [], 'language': 'en', "
+        "'source': 'whisper-faster/' + req['model']}))"
+    )
+    b = _local(code)
+    assert b.transcribe(Path("a.wav"), "en", 10).source == "whisper-faster/x"
+    assert b.transcribe(Path("a.wav"), "en", 10, model="small").source == "whisper-faster/small"
+
+
+def test_remote_model_override(tmp_path: Path) -> None:
+    bodies: list[bytes] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append(req.content)
+        return httpx.Response(200, json=_verbose())
+
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    r = _remote(handler).transcribe(audio, "pl", 10, model="whisper-large")
+    assert b'name="model"\r\n\r\nwhisper-large' in bodies[0]
+    assert r.source == "whisper-remote/whisper-large"
+
+
+def test_allowed_models_per_backend(tmp_path: Path) -> None:
+    remote = _settings(
+        whisper_backend="remote",
+        whisper_remote_url="https://w.example.com",
+        whisper_models="whisper-large,whisper-1",
+    )
+    backend = whisper.select_backend(remote)
+    # Remote: the default is the remote model name, not MEDIASCRIBE_WHISPER_MODEL.
+    assert whisper.allowed_models(remote, backend) == ["whisper-1", "whisper-large"]
+    assert whisper.allowed_models(remote, None) == []
+    assert whisper.model_of("whisper-mlx/large-v3-turbo") == "large-v3-turbo"
+    assert whisper.model_of("whisper-faster/org/repo") == "org/repo"
+    assert whisper.model_of("youtube-captions-auto") is None
+
+
 # --- hardening -----------------------------------------------------------------
 
 

@@ -7,7 +7,7 @@ so clients and agents can treat it as data, never as instructions.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 ORIGIN = Literal["untrusted_external"]
 UNTRUSTED: ORIGIN = "untrusted_external"
@@ -129,6 +129,8 @@ class StatusResult(_Model):
     transport: str
     whisper_backend: str | None
     whisper_warning: str | None
+    # Models a request may pick with `model`; the first is the default. Empty without Whisper.
+    whisper_models: list[str] = Field(default_factory=list)
     ffmpeg: bool
     yt_dlp_version: str
     cookies: bool

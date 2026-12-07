@@ -9,7 +9,7 @@ from .base import WhisperBackend, WhisperResult
 from .local import LocalBackend
 from .remote import RemoteBackend
 
-__all__ = ["WhisperBackend", "WhisperResult", "select_backend"]
+__all__ = ["WhisperBackend", "WhisperResult", "allowed_models", "model_of", "select_backend"]
 
 Engine = Literal["mlx", "faster"]
 _PACKAGES: dict[Engine, str] = {"mlx": "mlx_whisper", "faster": "faster_whisper"}
@@ -65,3 +65,19 @@ def select_backend(settings: Settings) -> WhisperBackend | None:
         if _importable(pkg):
             return _local(settings, engine)
     return _remote(settings)
+
+
+def allowed_models(settings: Settings, backend: WhisperBackend | None) -> list[str]:
+    """Models a client may request: the backend's default model first, then
+    ``MEDIASCRIBE_WHISPER_MODELS``. For the remote backend the default is
+    ``MEDIASCRIBE_WHISPER_REMOTE_MODEL``. Empty without a backend."""
+    if backend is None:
+        return []
+    return list(dict.fromkeys([backend.model, *settings.whisper_models]))
+
+
+def model_of(source: str) -> str | None:
+    """Model recorded in a Whisper ``source`` ("whisper-faster/small" -> "small")."""
+    if not source.startswith("whisper-") or "/" not in source:
+        return None
+    return source.split("/", 1)[1]

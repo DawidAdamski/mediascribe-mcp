@@ -11,10 +11,13 @@ from ..captions import Segment
 class WhisperResult:
     segments: list[Segment]
     language: str
-    source: str  # e.g. "whisper-mlx/large-v3-turbo"
+    source: str  # "whisper-<engine>/<model>", e.g. "whisper-mlx/large-v3-turbo"
 
 
 class WhisperBackend(Protocol):
     name: str
+    model: str  # default model; requests may pick another allowed one
 
-    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult: ...
+    def transcribe(
+        self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+    ) -> WhisperResult: ...

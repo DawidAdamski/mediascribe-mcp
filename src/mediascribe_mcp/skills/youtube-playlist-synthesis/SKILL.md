@@ -50,7 +50,8 @@ Items with an `error_code` are skipped; remember their titles and reasons for th
 end. If many videos failed because they have no captions, offer to rerun with
 `transcribe_playlist(url=..., mode="auto")`: it uses Whisper, takes minutes per
 video, and the server refuses playlists over its Whisper time budget (see `limits`
-from `server_status()`).
+from `server_status()`). Pass `model` only if the user asked for one of the
+`whisper_models` listed there.
 
 ## Stage 3 - summarise each video separately
 

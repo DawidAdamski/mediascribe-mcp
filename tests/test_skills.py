@@ -24,7 +24,7 @@ SKILLS_DIR = Path(str(files("mediascribe_mcp") / "skills"))
 # Standalone backticked identifiers that are tool parameters (e.g. "a higher `limit`").
 # Arguments inside a call such as `get_transcript(url=..., offset=...)` are checked
 # against that tool's own input schema instead (test_call_arguments_exist).
-PARAMS = {"limit", "lang"}
+PARAMS = {"limit", "lang", "model"}
 CALL_RE = re.compile(r"\b([a-z_]+)\(([^()]*)\)")
 
 # Fields the brief names explicitly, with the model each belongs to.

@@ -54,6 +54,12 @@ Ask for timestamps, `get_transcript(url=..., timestamps=true)`, only for questio
 about order, steps or "where in the video". For questions about content,
 timestamps just add noise.
 
+Only if the user asks for a particular Whisper model ("use the small model"),
+check `whisper_models` from `server_status()` and pass one of them as `model`,
+e.g. `get_transcript(url=..., mode="whisper", model="small")` (also accepted by
+`start_job` and `transcribe_file`). Otherwise leave `model` out: the server picks
+its default. A name outside the list fails with `[invalid_argument]`.
+
 An error starting with `[not_available]` (often with a hint about cookies or sign-in)
 goes to the user as is, with its hint. Do not retry other ways.
 

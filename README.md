@@ -88,7 +88,11 @@ More clients (Claude Desktop, generic) are in [docs/clients.md](docs/clients.md)
 | `start_job` / `job_status` | Background jobs for clients without background tasks |
 | `export_note` | Markdown note from cached transcripts plus a summary |
 | `transcribe_file` | Local audio/video via Whisper (stdio, with `MEDIASCRIBE_MEDIA_DIRS` only) |
-| `server_status` | Version, Whisper backend, limits, cache size |
+| `server_status` | Version, Whisper backend and allowed models, limits, cache size |
+
+Tools that can run Whisper take an optional `model`, limited to the server's
+default model plus `MEDIASCRIBE_WHISPER_MODELS` (see
+[configuration](docs/configuration.md#per-request-whisper-models)).
 
 Cached transcripts are also exposed as `transcript://{video_id}.md` resources.
 

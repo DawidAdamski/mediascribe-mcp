@@ -27,6 +27,7 @@ import stat
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
@@ -176,7 +177,15 @@ class TranscriptStore:
                 raise
             self.prune()
 
-    def get(self, video_id: str, mode: str, lang: str) -> Transcript | None:
+    def get(
+        self,
+        video_id: str,
+        mode: str,
+        lang: str,
+        accept: Callable[[Transcript], bool] | None = None,
+    ) -> Transcript | None:
+        """First valid entry for ``mode``/``lang``; ``accept`` can reject entries
+        (e.g. a Whisper result of another model), so the search goes on."""
         vid = check_id(video_id)
         key = check_lang(lang)
         kinds = _MODE_KINDS.get(mode)
@@ -190,7 +199,7 @@ class TranscriptStore:
                 candidates = [folder / f"{kind}.{key}.json"]
             for path in candidates:
                 found = self._load(path, self._ttl_s)
-                if found is not None:
+                if found is not None and (accept is None or accept(found)):
                     return found
         return None
 

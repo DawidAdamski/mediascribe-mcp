@@ -112,10 +112,14 @@ class RemoteBackend:
         self._transport = transport
         self._compress = compress or compress_opus
 
-    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+    def transcribe(
+        self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+    ) -> WhisperResult:
+        """``model`` (already allowlisted by the caller) replaces the remote model name."""
+        name = model or self.model
         upload = self._compress(audio)
         try:
-            data = self._post(upload, lang, timeout_s)
+            data = self._post(upload, lang, timeout_s, name)
         finally:
             if upload != audio:
                 upload.unlink(missing_ok=True)
@@ -123,13 +127,13 @@ class RemoteBackend:
             return WhisperResult(
                 segments=parse_segments(data.get("segments") or []),
                 language=language_code(data.get("language"), lang),
-                source=f"whisper-remote/{self.model}",
+                source=f"whisper-remote/{name}",
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             raise NotAvailableError("Remote transcription returned an invalid response") from None
 
-    def _post(self, upload: Path, lang: str, timeout_s: int) -> dict[str, Any]:
-        form = {"model": self.model, "response_format": "verbose_json"}
+    def _post(self, upload: Path, lang: str, timeout_s: int, model: str) -> dict[str, Any]:
+        form = {"model": model, "response_format": "verbose_json"}
         if lang not in ("", "auto"):
             form["language"] = lang
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}

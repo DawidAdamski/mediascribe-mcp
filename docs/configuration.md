@@ -36,13 +36,32 @@ The only command line option is `serve --transport stdio|http`, which overrides
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MEDIASCRIBE_WHISPER_BACKEND` | `auto` | `auto` (first installed of `mlx`, `faster`, else remote if configured), `mlx` (Apple Silicon, Metal), `faster` (CPU/CUDA), `remote`, or `off`. |
-| `MEDIASCRIBE_WHISPER_MODEL` | `large-v3-turbo` | Model name for the local backends. |
+| `MEDIASCRIBE_WHISPER_MODEL` | `large-v3-turbo` | Default model name for the local backends. |
+| `MEDIASCRIBE_WHISPER_MODELS` | empty | Comma-separated extra models a client may choose per request with the `model` argument of `get_transcript`, `transcribe_file`, `transcribe_playlist` and `start_job`. Allowed = the backend's default model (`MEDIASCRIBE_WHISPER_MODEL`, or `MEDIASCRIBE_WHISPER_REMOTE_MODEL` for the remote backend) plus this list; anything else gets `[invalid_argument]`, so clients can never make the server download an arbitrary Hugging Face repo. `server_status` lists them as `whisper_models` (default first). See [per-request models](#per-request-whisper-models). |
 | `MEDIASCRIBE_WHISPER_DEVICE` | `auto` | `auto`, `cpu` or `cuda` (`faster` backend). |
 | `MEDIASCRIBE_WHISPER_COMPUTE` | none | Compute type of `faster-whisper`. Default: `float16` on `cuda`, otherwise `int8`. |
 | `MEDIASCRIBE_WHISPER_REMOTE_URL` | none | Base URL of an OpenAI-compatible transcription API. Must be `https` unless the host is loopback. |
 | `MEDIASCRIBE_WHISPER_REMOTE_MODEL` | `whisper-1` | Model name sent to the remote API. |
 | `MEDIASCRIBE_WHISPER_REMOTE_TOKEN` | none | Bearer token for the remote API (masked in logs). |
 | `MEDIASCRIBE_WHISPER_TIMEOUT_MIN` | `120` | Upper bound for one Whisper run, in minutes (at least 1). |
+
+### Per-request Whisper models
+
+With `MEDIASCRIBE_WHISPER_MODELS=small,medium` a client may pass `model="small"`
+to a tool that can run Whisper. Every listed model is downloaded on first use and
+takes disk space and memory, so list only models the machine can run.
+
+- **Cache.** Whisper results record their model in `source`
+  (`whisper-faster/small`, `whisper-mlx/large-v3-turbo`, `whisper-remote/whisper-1`).
+  A request with an explicit `model` is served from the cache only by a Whisper
+  result of that model; a cached result of another model is transcribed again
+  (and replaces it). Without `model`, any cached Whisper result is returned.
+  Captions always win in `mode="auto"`, whatever the model.
+- **Queue.** Concurrent requests for the same video, language and model share
+  one run; different models run separately.
+- **Remote backend.** The chosen name is sent as the remote API's `model` field.
+  The default is `MEDIASCRIBE_WHISPER_REMOTE_MODEL`, so list the remote API's
+  model names (not local ones) in `MEDIASCRIBE_WHISPER_MODELS` for a remote server.
 
 ## YouTube access and limits
 

@@ -100,13 +100,20 @@ class FakeYT:
 
 class FakeBackend:
     name = "fake"
+    model = "tiny"
 
     def __init__(self) -> None:
         self.threads: list[str] = []
+        self.models: list[str | None] = []
 
-    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+    def transcribe(
+        self, audio: Path, lang: str, timeout_s: int, model: str | None = None
+    ) -> WhisperResult:
         self.threads.append(threading.current_thread().name)
-        return WhisperResult([Segment(0.0, "spoken words")], "en", "whisper-fake/tiny")
+        self.models.append(model)
+        return WhisperResult(
+            [Segment(0.0, "spoken words")], "en", f"whisper-fake/{model or self.model}"
+        )
 
 
 def make_settings(tmp_path: Path, **env: str) -> Settings:
@@ -797,3 +804,70 @@ def test_uvicorn_limit_concurrency(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert seen["limit_concurrency"] == server.http_concurrency_limit(settings) == 16
     big = make_settings(tmp_path, transport="http", auth_token=TOKEN, max_active_jobs="10")
     assert server.http_concurrency_limit(big) == 40
+
+
+# --- per-request Whisper model ------------------------------------------------
+
+WHISPER_TOOLS = {"get_transcript", "transcribe_playlist", "start_job", "transcribe_file"}
+
+
+async def test_model_argument_on_whisper_tools(
+    tmp_path: Path, yt: FakeYT, store: TranscriptStore
+) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    mcp = make(tmp_path, yt, FakeBackend(), store, media_dirs=str(media))
+    async with Client(mcp) as c:
+        schemas = {t.name: t.input_schema.get("properties", {}) for t in await c.list_tools()}
+    for name, props in schemas.items():
+        assert ("model" in props) == (name in WHISPER_TOOLS), name
+
+
+async def test_model_on_the_wire(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    yt.captions[VID] = None
+    mcp = make(tmp_path, yt, backend, store, whisper_models="small")
+    async with Client(mcp) as c:
+        status = (await c.call_tool("server_status")).structured_content
+        assert status is not None and status["whisper_models"] == ["tiny", "small"]
+        with pytest.raises(ToolError) as exc:
+            await c.call_tool("get_transcript", {"url": URL, "model": "large-v3"})
+        assert str(exc.value).startswith("[invalid_argument]")
+        assert "tiny, small" in str(exc.value)
+        with pytest.raises(ToolError):  # pattern check before the tool runs
+            await c.call_tool("get_transcript", {"url": URL, "model": "a b"})
+        for name, args in [
+            ("start_job", {"kind": "transcript", "url": URL, "model": "huge"}),
+            ("transcribe_playlist", {"url": PL_URL, "model": "huge"}),
+        ]:
+            with pytest.raises(ToolError) as exc:
+                await c.call_tool(name, args)
+            assert str(exc.value).startswith("[invalid_argument]")
+        data = (
+            await c.call_tool("get_transcript", {"url": URL, "model": "small"})
+        ).structured_content
+        assert data is not None and data["source"] == "whisper-fake/small"
+        assert data["cached"] is False
+        data = (await c.call_tool("get_transcript", {"url": URL})).structured_content
+        assert data is not None and data["cached"] is True
+        data = (
+            await c.call_tool("get_transcript", {"url": URL, "model": "tiny"})
+        ).structured_content
+        assert data is not None and data["cached"] is False
+        assert data["source"] == "whisper-fake/tiny"
+        started = (
+            await c.call_tool("start_job", {"kind": "transcript", "url": URL, "model": "small"})
+        ).data
+        done = await poll(c, started.job_id)
+        assert done["status"] == "done"
+        assert done["transcript"]["source"] == "whisper-fake/small"
+    assert backend.models == ["small", "tiny", "small"]
+
+
+async def test_status_without_backend_lists_no_models(
+    tmp_path: Path, yt: FakeYT, store: TranscriptStore
+) -> None:
+    async with Client(make(tmp_path, yt, None, store, whisper_models="small")) as c:
+        data = (await c.call_tool("server_status")).structured_content
+    assert data is not None and data["whisper_models"] == []

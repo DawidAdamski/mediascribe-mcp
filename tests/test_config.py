@@ -307,3 +307,15 @@ def test_cookies_from_browser_and_file_exclusive(tmp_path: Path) -> None:
 def test_cookies_from_browser_local_only(env: dict[str, str]) -> None:
     with pytest.raises(ConfigError, match="local stdio"):
         load_settings({**env, "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER": "chrome"})
+
+
+def test_whisper_models_list() -> None:
+    assert load_settings({}).whisper_models == []
+    s = load_settings({"MEDIASCRIBE_WHISPER_MODELS": "small, medium,,small,org/whisper-x"})
+    assert s.whisper_models == ["small", "medium", "org/whisper-x"]
+
+
+@pytest.mark.parametrize("bad", ["a b", "../x", "a/../b", "-x", "x" * 201])
+def test_whisper_models_invalid(bad: str) -> None:
+    with pytest.raises(ConfigError, match="WHISPER_MODELS"):
+        load_settings({"MEDIASCRIBE_WHISPER_MODELS": bad})

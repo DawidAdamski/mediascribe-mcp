@@ -21,6 +21,10 @@ class InvalidUrlError(UserFacingError):
     code = "invalid_url"
 
 
+class InvalidArgumentError(UserFacingError):
+    code = "invalid_argument"
+
+
 class LimitExceededError(UserFacingError):
     code = "limit_exceeded"
 
