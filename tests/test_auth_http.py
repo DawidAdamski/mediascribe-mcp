@@ -1,0 +1,182 @@
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from yt_transcript_mcp.auth import SingleTokenVerifier
+from yt_transcript_mcp.config import load_settings
+from yt_transcript_mcp.http_guard import HttpGuard
+from yt_transcript_mcp.server import build_server, http_app
+
+TOKEN = "s" * 40
+ACCEPT = "application/json, text/event-stream"
+INIT = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    },
+}
+
+
+def headers(token: str | bytes | None = TOKEN, **extra: str) -> dict[str, Any]:
+    h: dict[str, Any] = {"Accept": ACCEPT, "Content-Type": "application/json"}
+    if isinstance(token, bytes):
+        h["Authorization"] = b"Bearer " + token
+    elif token is not None:
+        h["Authorization"] = f"Bearer {token}"
+    h.update(extra)
+    return h
+
+
+def rpc(method: str, id_: int, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    msg: dict[str, Any] = {"jsonrpc": "2.0", "id": id_, "method": method}
+    if params is not None:
+        msg["params"] = params
+    return msg
+
+
+def body(resp: httpx.Response) -> dict[str, Any]:
+    """JSON-RPC message from a JSON or SSE response."""
+    if resp.headers.get("content-type", "").startswith("text/event-stream"):
+        for line in resp.text.splitlines():
+            if line.startswith("data:"):
+                return json.loads(line[5:])  # type: ignore[no-any-return]
+        raise AssertionError(f"no data line in {resp.text!r}")
+    return resp.json()  # type: ignore[no-any-return]
+
+
+@asynccontextmanager
+async def serve(tmp_path: Path, **env: str) -> AsyncIterator[httpx.AsyncClient]:
+    # Entered inside each test: the app lifespan must start and stop in one task.
+    base = {
+        "YTMCP_CACHE_DIR": str(tmp_path / "cache"),
+        "YTMCP_WHISPER_BACKEND": "off",
+        "YTMCP_TRANSPORT": "http",
+        "YTMCP_AUTH_TOKEN": TOKEN,
+    }
+    base.update({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+    settings = load_settings(env=base)
+    app = http_app(build_server(settings), settings)
+    inner: Any = app.app
+    async with inner.router.lifespan_context(inner):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as c:
+            yield c
+
+
+async def test_missing_bearer_401(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.post("/mcp", json=INIT, headers=headers(None))
+        assert r.status_code == 401
+
+
+async def test_wrong_bearer_401(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.post("/mcp", json=INIT, headers=headers("x" * 40))
+        assert r.status_code == 401
+
+
+async def test_non_ascii_bearer_401(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.post("/mcp", json=INIT, headers=headers("ąąą".encode()))
+        assert r.status_code == 401
+
+
+async def test_valid_bearer_lists_tools(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.post("/mcp", json=INIT, headers=headers())
+        assert r.status_code == 200
+        assert body(r)["result"]["serverInfo"]["name"] == "yt-transcript"
+        r = await client.post(
+            "/mcp",
+            json=rpc("tools/list", 2),
+            headers=headers(**{"Mcp-Protocol-Version": "2025-06-18"}),
+        )
+        assert r.status_code == 200
+        names = {t["name"] for t in body(r)["result"]["tools"]}
+        assert "get_transcript" in names and "transcribe_file" not in names
+
+
+async def test_body_too_large_413(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        big = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": "x" * 2_000_000}}
+        r = await client.post("/mcp", json=big, headers=headers())
+        assert r.status_code == 413
+
+
+async def test_body_too_large_without_content_length_413(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+
+        async def chunks() -> AsyncIterator[bytes]:
+            for _ in range(3):
+                yield b"x" * 600_000
+
+        r = await client.post("/mcp", content=chunks(), headers=headers())
+        assert r.status_code == 413
+
+
+async def test_foreign_origin_403(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.post("/mcp", json=INIT, headers=headers(Origin="https://evil.com"))
+        assert r.status_code == 403
+        r = await client.post("/mcp", json=INIT, headers=headers(Origin="http://localhost:6274"))
+        assert r.status_code == 200
+
+
+async def test_allowed_origin_from_settings(tmp_path: Path) -> None:
+    async with serve(tmp_path, allowed_origins="https://app.example.org") as c:
+        r = await c.post("/mcp", json=INIT, headers=headers(Origin="https://app.example.org"))
+        assert r.status_code == 200
+
+
+async def test_health_no_auth(tmp_path: Path) -> None:
+    async with serve(tmp_path) as client:
+        r = await client.get("/health")
+        assert r.status_code == 200
+        assert r.json() == {"ok": True}
+
+
+async def test_rate_limit(tmp_path: Path) -> None:
+    limit = 3
+    async with serve(tmp_path, rate_limit_per_min=str(limit)) as c:
+        r = await c.post("/mcp", json=INIT, headers=headers())  # request 1
+        assert "result" in body(r)
+        h = headers(**{"Mcp-Protocol-Version": "2025-06-18"})
+        for n in range(2, limit + 1):  # requests 2..N succeed
+            r = await c.post("/mcp", json=rpc("tools/list", n), headers=h)
+            assert "result" in body(r), n
+        r = await c.post("/mcp", json=rpc("tools/list", limit + 1), headers=h)  # N+1
+        err = body(r)["error"]
+        assert "Rate limit exceeded" in err["message"]
+
+
+async def test_verifier_compares_all_tokens() -> None:
+    v = SingleTokenVerifier(["a" * 32, "b" * 32])
+    assert (await v.verify_token("b" * 32)) is not None
+    tok = await v.verify_token("a" * 32)
+    assert tok is not None and tok.client_id == "owner" and tok.scopes == []
+    assert await v.verify_token("c" * 32) is None
+    assert await v.verify_token("\udcff") is None  # unencodable: None, not an exception
+
+
+async def test_guard_passes_lifespan_and_health() -> None:
+    seen: list[str] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        seen.append(scope["type"])
+
+    guard = HttpGuard(app, max_bytes=10, allowed_origins=[])
+    await guard({"type": "lifespan"}, None, None)  # type: ignore[arg-type]
+    await guard(
+        {"type": "http", "path": "/health", "headers": [(b"content-length", b"999")]},
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+    )
+    assert seen == ["lifespan", "http"]
