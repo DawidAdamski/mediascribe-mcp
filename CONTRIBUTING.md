@@ -12,7 +12,12 @@ uv run mypy src
   errors user-facing (`UserFacingError` subclasses) without leaking internals.
 - **No personal data in fixtures.** Test data, examples and docs use made-up
   names, ids, hosts (`yt.example.com`) and paths (`/path/to/notes`). Never commit
-  tokens, cookies or private paths; a gitleaks hook checks this.
+  tokens, cookies or private paths. gitleaks scans every push and pull request
+  in CI (`.github/workflows/security.yml`); the repository ships no git hook.
+  To catch leaks before they leave your machine, install
+  [gitleaks](https://github.com/gitleaks/gitleaks) and add a local pre-commit
+  hook yourself, e.g. `.git/hooks/pre-commit` containing
+  `exec gitleaks git --pre-commit --staged --redact` (and `chmod +x` it).
 - When you add a setting, document it in `docs/configuration.md`
   (`tests/test_docs.py` fails otherwise); a new tool must appear in the README.
 - Update `CHANGELOG.md` for user-visible changes.
