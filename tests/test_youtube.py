@@ -284,6 +284,21 @@ def test_audio_filter_rejects_unknown_duration_with_reason(
         _audio(tmp_path, monkeypatch, fake)
 
 
+def test_audio_filter_skips_duration_check_when_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(youtube.shutil, "which", lambda _: "/usr/bin/ffmpeg")
+    fake = Fake(files={"audio.wav": "x"})
+    client(fake).download_audio(video_ref(VID), tmp_path, 60)
+    mf = fake.opts[0]["match_filter"]
+    info = {"live_status": "not_live", "duration": None}
+    # yt-dlp passes a set of format field names as `incomplete` before format selection.
+    assert mf(info, incomplete={"format_id", "url"}) is None
+    assert mf(info, incomplete=True) is None
+    assert mf({"live_status": "is_live"}, incomplete=True) is not None
+    assert mf(info, incomplete=False) is not None
+
+
 def test_audio_filter_live_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = Fake()
 

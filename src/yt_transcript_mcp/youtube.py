@@ -317,11 +317,14 @@ class YouTubeClient:
 
         rejected: list[str] = []
 
-        def match_filter(info: dict[str, Any], *, incomplete: bool = False) -> str | None:
+        def match_filter(info: dict[str, Any], *, incomplete: Any = False) -> str | None:
+            # yt-dlp calls this twice: before format selection with `incomplete`
+            # truthy (a set of field names, not a bool), then with the full info.
+            # Only the final call may reject for a missing duration.
             if info.get("live_status") in _LIVE_STATUSES or info.get("is_live"):
                 rejected.append("Video is a live or upcoming stream")
                 return "live or upcoming stream"
-            if _int_or_none(info.get("duration")) is None:
+            if not incomplete and _int_or_none(info.get("duration")) is None:
                 rejected.append("Video has an unknown duration")
                 return "unknown duration"
             return None

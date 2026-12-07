@@ -21,6 +21,20 @@ then `docker compose -f docker/compose.yaml build` and
 `docker compose pull` fetches a release. Native: `uv lock --upgrade-package
 yt-dlp && uv sync`. Check `yt_dlp_version` in the status.
 
+## yt-dlp warns about a missing JavaScript runtime
+
+YouTube hides some audio and video formats behind JavaScript challenges, and
+yt-dlp needs a JavaScript runtime (Deno) to solve them. Without one it logs
+"No supported JavaScript runtime could be found ... some formats may be
+missing" (visible with `YTMCP_LOG_LEVEL=debug`) and Whisper downloads can fail
+or get a worse format. The project depends on `yt-dlp[default,deno]`, which
+installs a Deno binary next to the Python interpreter (`.venv/bin/deno`) and
+the challenge solver (`yt-dlp-ejs`); the Docker images get both from `uv.lock`.
+For a native run from a checkout, `uv sync` is enough. Check with `.venv/bin/deno --version` (or `deno --version` if you
+installed Deno system-wide, which yt-dlp also finds on `PATH`). Other runtimes
+(Node, Bun) are not enabled: Deno runs the solver without file or network
+permissions.
+
 ## No Whisper backend
 
 `server_status.whisper_warning` reads "No Whisper backend: videos without
