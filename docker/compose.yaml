@@ -38,6 +38,6 @@ volumes:
 secrets:
   # openssl rand -hex 32 > secrets/auth_token && chmod 0444 secrets/auth_token   (directory secrets: 0700)
   auth_token:
-    file: ./secrets/auth_token
+    file: ${YTMCP_SECRETS_DIR:-./secrets}/auth_token
   # ytdlp_cookies:
   #   file: ./secrets/ytdlp_cookies

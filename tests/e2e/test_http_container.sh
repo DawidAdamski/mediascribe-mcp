@@ -4,8 +4,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPOSE=(docker compose -f "$ROOT/docker/compose.yaml")
-TOKEN_FILE="$ROOT/docker/secrets/auth_token"
+# Isolated from any real deployment: dedicated compose project (own volumes) and a
+# throwaway secrets directory; docker/secrets is never touched.
+PROJECT="ytmcp-e2e"
+SECRETS_DIR="$(mktemp -d)"
+chmod 0700 "$SECRETS_DIR"
+export YTMCP_SECRETS_DIR="$SECRETS_DIR"
+TOKEN_FILE="$SECRETS_DIR/auth_token"
+COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/docker/compose.yaml")
 # Host port is overridable when 8000 is taken (compose reads YTMCP_HOST_PORT).
 export YTMCP_HOST_PORT="${YTMCP_HOST_PORT:-8000}"
 URL="http://127.0.0.1:$YTMCP_HOST_PORT"
@@ -16,7 +22,7 @@ FAILED=0
 
 cleanup() {
   "${COMPOSE[@]}" down -v >/dev/null 2>&1 || true
-  rm -f "$TOKEN_FILE"
+  rm -rf "$SECRETS_DIR"
 }
 trap cleanup EXIT
 
@@ -27,13 +33,12 @@ check() { # check <description> <condition-exit-code>
 mcp_post() { # mcp_post <json> [extra curl args...] -> prints body, then status on last line
   local body="$1"; shift
   curl -sS -m 15 -w '\n%{http_code}' -X POST "$URL/mcp" \
-    -H 'Content-Type: application/json' -H "$ACCEPT" "$@" -d "$body"
+    -H 'Content-Type: application/json' -H "$ACCEPT" "$@" -d "$body" || printf '\n000'
 }
 
 cd "$ROOT"
 docker build -t yt-transcript-mcp:local -f docker/Dockerfile .
 
-mkdir -p docker/secrets
 umask 077
 openssl rand -hex 32 > "$TOKEN_FILE"
 chmod 0444 "$TOKEN_FILE"  # the container user (UID 10001) must be able to read it
@@ -42,12 +47,15 @@ TOKEN="$(cat "$TOKEN_FILE")"
 "${COMPOSE[@]}" up -d
 
 # Wait for healthy (max 60 s). Docker reports .State.Health, Podman .State.Healthcheck;
-# as a last resort poll /health directly.
+# poll /health directly only when inspect reports nothing.
 CID="$("${COMPOSE[@]}" ps -q yt-transcript-mcp)"
 healthy=1
 for _ in $(seq 1 30); do
   st="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else if .State.Healthcheck}}{{.State.Healthcheck.Status}}{{end}}' "$CID" 2>/dev/null || true)"
-  if [ "$st" = "healthy" ] || curl -fsS -m 2 "$URL/health" >/dev/null 2>&1; then healthy=0; break; fi
+  if [ -z "$st" ]; then
+    curl -fsS -m 2 "$URL/health" >/dev/null 2>&1 && st=healthy
+  fi
+  if [ "$st" = "healthy" ]; then healthy=0; break; fi
   sleep 2
 done
 check "container becomes healthy within 60 s" "$healthy"
@@ -74,8 +82,15 @@ rc=0; [ "$uid" = "10001" ] || rc=1
 check "runs as UID 10001 (got $uid)" "$rc"
 
 # (d) read-only root filesystem
-if "${COMPOSE[@]}" exec -T yt-transcript-mcp touch /app/x >/dev/null 2>&1; then rc=1; else rc=0; fi
+rc=0
+if "${COMPOSE[@]}" exec -T yt-transcript-mcp touch /app/x >/dev/null 2>&1; then rc=1; fi
 check "touch /app/x fails (read-only rootfs)" "$rc"
+# /data/notes is owned by UID 10001 but lives on the rootfs (no volume mounted), so only
+# read_only can make this fail; /data/cache is a volume and must stay writable.
+rc=0
+"${COMPOSE[@]}" exec -T yt-transcript-mcp touch /data/cache/ok >/dev/null 2>&1 || rc=1
+if "${COMPOSE[@]}" exec -T yt-transcript-mcp touch /data/notes/x >/dev/null 2>&1; then rc=1; fi
+check "volume /data/cache writable, app-owned /data/notes on rootfs not" "$rc"
 
 # (e) foreign Origin -> 403
 out="$(mcp_post "$LIST" -H "Authorization: Bearer $TOKEN" -H 'Origin: https://evil.com')"; code="${out##*$'\n'}"
