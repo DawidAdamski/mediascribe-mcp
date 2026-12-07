@@ -63,10 +63,9 @@ export YTMCP_AUTH_TOKEN_FILE=/path/to/auth_token
 uv run --extra mlx yt-transcript-mcp serve --transport http
 ```
 
-**stdio (one user, one machine, no token):**
+**stdio (one user, one machine, no token).** The package is not on PyPI yet, so `uvx` is not an option; run from a checkout with an absolute path:
 
 ```bash
-claude mcp add yt -- uvx --from . yt-transcript-mcp serve        # from a checkout
 # with Metal Whisper on Apple Silicon:
 claude mcp add yt -- uv run --directory /path/to/yt-transcript-mcp --extra mlx yt-transcript-mcp serve
 ```

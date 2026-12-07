@@ -13,10 +13,13 @@ files.
 
 ## YouTube changed and downloads fail
 
-yt-dlp needs frequent updates. Docker: rebuild with newer dependencies
-(`docker compose -f docker/compose.yaml build --pull` or, when you use a
-published image, `docker compose pull`) and restart. Native:
-`uv lock --upgrade-package yt-dlp && uv sync`. Check `yt_dlp_version` in the status.
+yt-dlp needs frequent updates. The image installs dependencies from `uv.lock`
+and compose uses the locally built tag, so `build --pull` does not update
+yt-dlp. Run `uv lock --upgrade-package yt-dlp` (or pull a release that bumps it),
+then `docker compose -f docker/compose.yaml build` and
+`docker compose -f docker/compose.yaml up -d`. Once published images exist,
+`docker compose pull` fetches a release. Native: `uv lock --upgrade-package
+yt-dlp && uv sync`. Check `yt_dlp_version` in the status.
 
 ## No Whisper backend
 
@@ -54,9 +57,13 @@ need cookies of an account that may watch them.
 
 ## `[busy]` errors
 
-`YTMCP_MAX_ACTIVE_JOBS` background jobs are already running, or the Whisper time
-budget of a playlist (`YTMCP_PLAYLIST_MAX_WHISPER_MIN`) would be exceeded. Wait,
-use `mode="captions"`, or raise the limit.
+`YTMCP_MAX_ACTIVE_JOBS` background jobs are already running. Wait for one to
+finish or raise the limit.
+
+## `[limit_exceeded]` "Playlist may need up to N min ..."
+
+The Whisper time budget of a playlist run (`YTMCP_PLAYLIST_MAX_WHISPER_MIN`)
+would be exceeded. Use `mode="captions"`, a smaller `limit`, or raise the budget.
 
 ## Notes are not saved
 

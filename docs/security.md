@@ -40,6 +40,9 @@ yt.example.com {
 }
 ```
 
+For a request limit before authentication, add a rate-limit plugin to the proxy
+(Caddy has no built-in one) or use your firewall.
+
 To hide the server behind an identity provider, run
 [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (or a similar
 forward-auth proxy) in front of it, let it authenticate people, and keep the

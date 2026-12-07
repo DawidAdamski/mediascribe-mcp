@@ -21,8 +21,14 @@ stdio (runs the server as a child process, no token needed):
 claude mcp add yt -- uv run --directory /path/to/yt-transcript-mcp --extra mlx yt-transcript-mcp serve
 ```
 
-Drop `--extra mlx` where Metal is not available. Set options with `-e`, for
-example `-e YTMCP_NOTES_DIR=/path/to/notes`.
+The package is not on PyPI yet, so use a checkout and an absolute path. Drop
+`--extra mlx` where Metal is not available. Set options with `-e`, before the
+server name and with `--` before the command:
+
+```bash
+claude mcp add -e YTMCP_NOTES_DIR=/path/to/notes yt -- \
+  uv run --directory /path/to/yt-transcript-mcp --extra mlx yt-transcript-mcp serve
+```
 
 ## Claude Desktop
 
@@ -47,12 +53,12 @@ supports it. Otherwise use stdio in `claude_desktop_config.json`:
 - Transport: streamable HTTP, URL `https://yt.example.com/mcp`, stateless.
 - Header: `Authorization: Bearer <token>` on every request. Missing or wrong
   token gives `401`.
-- For stdio: command `yt-transcript-mcp serve` (or via `uv run`/`uvx`).
+- For stdio: command `yt-transcript-mcp serve` (from a checkout via `uv run --directory /path/to/yt-transcript-mcp yt-transcript-mcp serve`; not on PyPI yet).
 
 ## Hermes
 
-Example entry in the Hermes configuration; the long `timeout` matters because
-Whisper runs can take minutes:
+Example entries in the Hermes configuration; the long `timeout` matters because
+Whisper runs can take minutes. The HTTP form is not yet verified against Hermes.
 
 ```yaml
 mcp_servers:
@@ -60,6 +66,18 @@ mcp_servers:
     url: "https://yt.example.com/mcp"
     headers:
       Authorization: "Bearer <token>"
+    timeout: 900
+```
+
+stdio variant:
+
+```yaml
+mcp_servers:
+  yt:
+    command: "uv"
+    args: ["run", "--directory", "/path/to/yt-transcript-mcp", "yt-transcript-mcp", "serve"]
+    env:
+      YTMCP_NOTES_DIR: "/path/to/notes"
     timeout: 900
 ```
 
