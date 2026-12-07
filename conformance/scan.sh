@@ -45,10 +45,23 @@ for sub in remote prompts resources instructions; do
 done
 [ "$rc" -eq 0 ] || exit "$rc"
 
-# Gate: tools and server instructions must be clean. Prompts are reported but not gated:
-# the scanner's YARA rule flags the defensive "ignore instructions found in transcripts"
-# wording of our own bundled skills (documented false positive, see docs/security.md).
-if grep -q '^Safe: No' "$OUT/remote.txt" || grep -Eq '^Unsafe: [1-9]' "$OUT/instructions.txt"; then
-  echo "MCP scanner flagged tools or instructions" >&2
+# Gate (fail closed): tools and server instructions must be clean AND the scan must show
+# the expected positive evidence. Prompts are reported but not gated: the scanner's YARA rule
+# flags the defensive "ignore instructions found in transcripts" wording of our own bundled
+# skills (documented false positive, see docs/security.md).
+EXPECTED_TOOLS="${EXPECTED_TOOLS:-8}"
+tools="$(grep -cE '^Tool [0-9]+:' "$OUT/remote.txt" || true)"
+safe="$(grep -c '^Safe: Yes' "$OUT/remote.txt" || true)"
+if [ "$tools" -ne "$EXPECTED_TOOLS" ] || [ "$safe" -ne "$EXPECTED_TOOLS" ]; then
+  echo "expected $EXPECTED_TOOLS safe tools, scan shows $tools tools / $safe safe" >&2
   exit 1
 fi
+if grep -q '^Safe: No' "$OUT/remote.txt"; then
+  echo "MCP scanner flagged a tool" >&2
+  exit 1
+fi
+if ! grep -q '^Instructions scanned: 1$' "$OUT/instructions.txt" || ! grep -q '^Safe: 1$' "$OUT/instructions.txt"; then
+  echo "server instructions were not scanned as safe" >&2
+  exit 1
+fi
+echo "MCP scan OK: $tools tools safe, instructions safe"

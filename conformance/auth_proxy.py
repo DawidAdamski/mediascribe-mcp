@@ -1,4 +1,4 @@
-"""Tiny reverse proxy used only by the conformance job.
+"""TEST-ONLY reverse proxy for the conformance job. Never deploy it.
 
 The conformance suite cannot send an Authorization header, and the server has no
 unauthenticated mode (and must not get one). This proxy adds the bearer token and
@@ -59,7 +59,9 @@ def build_app(upstream: str, token: str) -> Starlette:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="TEST-ONLY proxy that injects a bearer token for the conformance suite."
+    )
     ap.add_argument("--listen-port", type=int, default=8001)
     ap.add_argument("--upstream", default="http://127.0.0.1:8000")
     ap.add_argument("--token-file", required=True)

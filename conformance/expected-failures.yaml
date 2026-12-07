@@ -7,6 +7,12 @@
 # eight transcript tools and no prompts/resources of that shape, so those scenarios cannot
 # pass by design. They are suite/fixture mismatches, not server bugs.
 # A scenario that starts passing makes the suite exit 1 (stale entry): remove it then.
+#
+# Note on unknown tools: FastMCP 4.2.7 answers tools/call for an unknown name with an isError
+# result ("Unknown tool"), not a JSON-RPC error. Fixing that means changing FastMCP's own
+# dispatch (fastmcp/server/mixins/mcp_operations.py), so it is not patched here. The
+# sep-2575 -32021 check is about a *declared-capability* fixture tool (test_missing_capability)
+# we do not have, so it is baselined below as a fixture mismatch.
 server:
   # --- fixture-only: need suite tools that do not exist here (SUITE) ---
   - tools-call-image            # needs tool returning image content
