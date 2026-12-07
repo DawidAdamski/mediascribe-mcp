@@ -170,7 +170,9 @@ without an account or API key:
   (`execution_ttl`), and at most `YTMCP_MAX_ACTIVE_JOBS` tasks run at once.
   Playlist runs share one cap: `transcribe_playlist` tasks and `start_job`
   jobs together never exceed `YTMCP_MAX_ACTIVE_JOBS` (the rest get `[busy]`);
-  Whisper runs themselves are capped by `YTMCP_MAX_CONCURRENT_JOBS`. The
+  Whisper runs themselves are capped by `YTMCP_MAX_CONCURRENT_JOBS`, and at
+  most `YTMCP_MAX_ACTIVE_JOBS + 4 x YTMCP_MAX_CONCURRENT_JOBS` of them may be
+  queued or running (a new one beyond that gets `[busy]`). The
   number of *queued or finished* task records is not capped by FastMCP Tasks
   4.2.7; over HTTP it is bounded in practice by the request rate limit
   (`YTMCP_RATE_LIMIT_PER_MIN`) and the one-hour retention. A task record also

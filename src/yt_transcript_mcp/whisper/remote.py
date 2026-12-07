@@ -1,6 +1,7 @@
 """Remote backend: OpenAI-compatible /v1/audio/transcriptions endpoint."""
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +15,39 @@ from .base import WhisperResult
 from .local import communicate_or_kill, parse_segments
 
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
+UNKNOWN_LANG = "und"
+
+# OpenAI's verbose_json reports the language as an English name ("english");
+# other compatible servers send ISO codes. Common Whisper languages only.
+LANGUAGE_CODES = {
+    "afrikaans": "af", "arabic": "ar", "bulgarian": "bg", "catalan": "ca",
+    "chinese": "zh", "croatian": "hr", "czech": "cs", "danish": "da", "dutch": "nl",
+    "english": "en", "estonian": "et", "finnish": "fi", "french": "fr", "german": "de",
+    "greek": "el", "hebrew": "he", "hindi": "hi", "hungarian": "hu", "indonesian": "id",
+    "italian": "it", "japanese": "ja", "korean": "ko", "latvian": "lv",
+    "lithuanian": "lt", "malay": "ms", "norwegian": "no", "persian": "fa",
+    "polish": "pl", "portuguese": "pt", "romanian": "ro", "russian": "ru",
+    "serbian": "sr", "slovak": "sk", "slovenian": "sl", "spanish": "es",
+    "swahili": "sw", "swedish": "sv", "tagalog": "tl", "thai": "th", "turkish": "tr",
+    "ukrainian": "uk", "urdu": "ur", "vietnamese": "vi", "welsh": "cy",
+}  # fmt: skip
+_ISO_RE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$")
+
+
+def language_code(value: object, requested: str) -> str:
+    """ISO code for the language a remote server reported.
+
+    Accepts ISO codes as they are and English names from the table above;
+    anything else is ``und``. Without a reported language the request wins.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return requested if requested not in ("", "auto") else UNKNOWN_LANG
+    name = value.strip().lower()
+    if name in LANGUAGE_CODES:
+        return LANGUAGE_CODES[name]
+    if _ISO_RE.fullmatch(name):
+        return name
+    return UNKNOWN_LANG
 
 
 def compress_opus(audio: Path) -> Path:
@@ -88,7 +122,7 @@ class RemoteBackend:
         try:
             return WhisperResult(
                 segments=parse_segments(data.get("segments") or []),
-                language=str(data.get("language") or lang),
+                language=language_code(data.get("language"), lang),
                 source=f"whisper-remote/{self.model}",
             )
         except (ValueError, KeyError, TypeError, AttributeError):

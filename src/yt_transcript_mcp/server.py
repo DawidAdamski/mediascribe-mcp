@@ -440,7 +440,7 @@ def build_server(
             stale_after_s=(settings.whisper_timeout_min + WORK_DIR_MARGIN_MIN) * 60,
         )
     )
-    queue = WorkQueue(settings.max_concurrent_jobs)
+    queue = WorkQueue(settings.max_concurrent_jobs, max_pending=leaf_queue_limit(settings))
     jobs = JobRegistry(settings.max_active_jobs)
     service = TranscriptService(settings, client, cache, backend, queue)
     playlists = _Playlists(settings, client, service)
@@ -732,7 +732,8 @@ def build_server(
             "get_transcript) plus your summary. With a notes folder configured the note is "
             "saved there and a preview returned; otherwise the note is returned as content "
             "and the transcripts as transcript:// resources. Each item of urls is a video "
-            "URL or an 11-character video id."
+            "URL or an 11-character video id. Pass the lang you used for get_transcript "
+            "('auto' = the best cached transcript of each video)."
         ),
         annotations=_annotations(
             read_only=False, open_world=False, idempotent=False, title="Export note"
@@ -745,13 +746,15 @@ def build_server(
         tags: Annotated[list[Tag] | None, Field(max_length=20)] = None,
         include_transcript: bool = True,
         timestamps: bool = True,
+        lang: Lang = "auto",
     ) -> NoteResult:
         transcripts = []
         for item in urls:
             ref = _video_item(item)
-            t = cache.best(check_id(ref.video_id or ""))
+            t = cache.get(check_id(ref.video_id or ""), "auto", lang.lower())
             if t is None:
-                raise NotCachedError("Fetch the transcript first with get_transcript")
+                hint = "" if lang == "auto" else f" (lang={lang})"
+                raise NotCachedError(f"Fetch the transcript first with get_transcript{hint}")
             transcripts.append(t)
         notes_dir = settings.notes_dir
         note = render_note(
@@ -843,6 +846,16 @@ def http_concurrency_limit(settings: Settings) -> int:
     return max(16, 4 * settings.max_active_jobs)
 
 
+def leaf_queue_limit(settings: Settings) -> int:
+    """Whisper runs that may be queued or running at once (more get ``[busy]``).
+
+    Background coordinators (playlists, ``start_job``) are capped by
+    ``max_active_jobs`` and hold at most one run each; on top of that, foreground
+    calls get four runs per Whisper worker.
+    """
+    return settings.max_active_jobs + 4 * settings.max_concurrent_jobs
+
+
 def run(mcp: FastMCP, settings: Settings) -> None:
     if settings.transport == "http":
         uvicorn.run(
@@ -867,6 +880,7 @@ __all__ = [
     "doctor_status",
     "http_app",
     "http_concurrency_limit",
+    "leaf_queue_limit",
     "make_progress_bridge",
     "run",
 ]

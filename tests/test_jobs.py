@@ -307,3 +307,34 @@ def test_check_capacity_and_reserve_share_the_cap() -> None:
     reg.shutdown()
     with pytest.raises(BusyError):
         reg.check_capacity()
+
+
+def test_backlog_cap_refuses_new_runs_but_allows_joining() -> None:
+    q = WorkQueue(1, max_pending=2)
+    gate = threading.Event()
+    try:
+        a = q.run("a", gate.wait)
+        b = q.run("b", gate.wait)
+        with pytest.raises(BusyError):
+            q.run("c", lambda: True)
+        joined = q.run("a", lambda: False)  # joins the in-flight run, not refused
+        gate.set()
+        assert a.result(WAIT) is True and b.result(WAIT) is True
+        assert joined.result(WAIT) is True
+        assert q.run("c", lambda: "ok").result(WAIT) == "ok"  # capacity is back
+    finally:
+        gate.set()
+        q.shutdown()
+
+
+def test_backlog_cap_validation() -> None:
+    with pytest.raises(ValueError):
+        WorkQueue(2, max_pending=1)
+
+
+def test_leaf_queue_limit() -> None:
+    from yt_transcript_mcp.config import load_settings
+    from yt_transcript_mcp.server import leaf_queue_limit
+
+    s = load_settings({"YTMCP_MAX_ACTIVE_JOBS": "10", "YTMCP_MAX_CONCURRENT_JOBS": "2"})
+    assert leaf_queue_limit(s) == 18

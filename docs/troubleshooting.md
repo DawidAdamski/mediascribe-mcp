@@ -71,8 +71,10 @@ need cookies of an account that may watch them.
 
 ## `[busy]` errors
 
-`YTMCP_MAX_ACTIVE_JOBS` background jobs are already running. Wait for one to
-finish or raise the limit.
+Either `YTMCP_MAX_ACTIVE_JOBS` playlist runs or `start_job` jobs are already
+running, or the Whisper queue is full (`YTMCP_MAX_ACTIVE_JOBS + 4 x
+YTMCP_MAX_CONCURRENT_JOBS` runs queued or running). Wait for one to finish or
+raise the limits. Videos with captions never wait for the Whisper queue.
 
 ## `[limit_exceeded]` "Playlist may need up to N min ..."
 

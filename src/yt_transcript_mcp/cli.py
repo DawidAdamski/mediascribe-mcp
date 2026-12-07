@@ -68,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
+    except (OSError, ValueError) as exc:
+        # e.g. an unwritable YTMCP_CACHE_DIR: a clean message, never a traceback.
+        print(f"Configuration error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
     if (
         settings.transport == "http"

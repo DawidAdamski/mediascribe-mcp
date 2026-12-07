@@ -216,3 +216,33 @@ def test_empty_env_values_count_as_unset() -> None:
     s = load_settings({"YTMCP_NOTES_DIR": "", "YTMCP_PORT": ""})
     assert s.notes_dir is None
     assert s.port == 8000
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("PORT", "0"),
+        ("PORT", "65536"),
+        ("WHISPER_TIMEOUT_MIN", "0"),
+        ("MAX_DURATION_MIN", "0"),
+        ("PLAYLIST_LIMIT", "0"),
+        ("PLAYLIST_MAX", "0"),
+        ("PLAYLIST_MAX_WHISPER_MIN", "-1"),
+        ("MAX_CONCURRENT_JOBS", "0"),
+        ("MAX_ACTIVE_JOBS", "0"),
+        ("RATE_LIMIT_PER_MIN", "0"),
+        ("MAX_REQUEST_BYTES", "0"),
+        ("CACHE_MAX_MB", "0"),
+        ("CACHE_TTL_DAYS", "-5"),
+    ],
+)
+def test_numeric_bounds(key: str, value: str) -> None:
+    with pytest.raises(ConfigError, match=f"YTMCP_{key}"):
+        load_settings({f"YTMCP_{key}": value})
+
+
+def test_numeric_bounds_accept_edges() -> None:
+    s = load_settings(
+        {"YTMCP_PORT": "65535", "YTMCP_PLAYLIST_MAX_WHISPER_MIN": "0", "YTMCP_PLAYLIST_LIMIT": "1"}
+    )
+    assert (s.port, s.playlist_max_whisper_min, s.playlist_limit) == (65535, 0, 1)

@@ -55,7 +55,7 @@ class Settings(BaseSettings):
 
     transport: Literal["stdio", "http"] = "stdio"
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = Field(default=8000, ge=1, le=65535)
     auth_token: SecretStr | None = None
     auth_token_file: Path | None = None
     allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
@@ -72,23 +72,24 @@ class Settings(BaseSettings):
     whisper_remote_url: HttpUrl | None = None
     whisper_remote_model: str = "whisper-1"
     whisper_remote_token: SecretStr | None = None
-    whisper_timeout_min: int = 120
+    whisper_timeout_min: int = Field(default=120, ge=1)
 
     ytdlp_cookies_file: Path | None = None
-    max_duration_min: int = 240
-    playlist_limit: int = 25
-    playlist_max: int = 100
-    playlist_max_whisper_min: int = 300
-    max_concurrent_jobs: int = 1
-    max_active_jobs: int = 10
-    rate_limit_per_min: int = 300
-    max_request_bytes: int = 1048576
+    max_duration_min: int = Field(default=240, ge=1)
+    playlist_limit: int = Field(default=25, ge=1)
+    playlist_max: int = Field(default=100, ge=1)
+    # 0 = playlists only with mode="captions".
+    playlist_max_whisper_min: int = Field(default=300, ge=0)
+    max_concurrent_jobs: int = Field(default=1, ge=1)
+    max_active_jobs: int = Field(default=10, ge=1)
+    rate_limit_per_min: int = Field(default=300, ge=1)
+    max_request_bytes: int = Field(default=1048576, ge=1)
 
     cache_dir: Path = Field(
         default_factory=lambda: Path(platformdirs.user_cache_dir("yt-transcript-mcp"))
     )
-    cache_max_mb: int = 500
-    cache_ttl_days: int = 30
+    cache_max_mb: int = Field(default=500, ge=1)
+    cache_ttl_days: int = Field(default=30, ge=1)
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     in_container: bool = False
 

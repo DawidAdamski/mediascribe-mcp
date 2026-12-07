@@ -88,8 +88,8 @@ let's discuss it"). Answer each one from the transcript itself, not from memory:
 
 ## Saving a note
 
-Only when the user asks. Call `export_note(urls=[url], summary=...)` with the
-summary you showed.
+Only when the user asks. Call `export_note(urls=[url], summary=..., lang=...)` with
+the summary you showed and the same `lang` you passed to `get_transcript`.
 
 - `saved` true -> confirm in one line with the note's `path`.
 - `saved` false -> the server has no notes folder. Save `content` with your own

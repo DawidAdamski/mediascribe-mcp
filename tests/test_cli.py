@@ -122,3 +122,24 @@ def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
     finally:
         proc.kill()
         proc.communicate(timeout=10)
+
+
+@pytest.mark.parametrize("env", [{"YTMCP_MAX_CONCURRENT_JOBS": "0"}, {"YTMCP_PORT": "70000"}])
+def test_out_of_range_config_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], env: dict[str, str]
+) -> None:
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert cli.main(["serve"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Configuration error:") and "Traceback" not in err
+
+
+def test_unusable_cache_dir_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setenv("YTMCP_CACHE_DIR", str(blocker / "cache"))  # parent is a file
+    assert cli.main(["serve"]) == 2
+    assert capsys.readouterr().err.startswith("Configuration error:")

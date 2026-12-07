@@ -56,12 +56,19 @@ class WorkQueue:
     Exceptions: a ``UserFacingError`` from the leaf reaches every caller as the
     same exception object. Any other exception is logged with its traceback and
     replaced by ``InternalError`` ("Internal error", code ``internal``).
+
+    Backlog: with ``max_pending`` set, a *new* run is refused with ``BusyError``
+    while that many runs are queued or running; joining an in-flight run is
+    always allowed.
     """
 
-    def __init__(self, max_concurrent: int) -> None:
+    def __init__(self, max_concurrent: int, max_pending: int | None = None) -> None:
         if max_concurrent < 1:
             raise ValueError("max_concurrent must be at least 1")
+        if max_pending is not None and max_pending < max_concurrent:
+            raise ValueError("max_pending must be at least max_concurrent")
         self._pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="ytmcp-leaf")
+        self._max_pending = max_pending
         self._lock = threading.Lock()
         self._inflight: dict[str, Future[Any]] = {}
 
@@ -70,6 +77,10 @@ class WorkQueue:
         with self._lock:
             shared = self._inflight.get(key)
             if shared is None or shared.done():
+                if self._max_pending is not None:
+                    pending = sum(1 for f in self._inflight.values() if not f.done())
+                    if pending >= self._max_pending:
+                        raise BusyError("Server is busy, try again later")
                 try:
                     shared = self._pool.submit(self._guarded, fn)
                 except RuntimeError:  # the pool has been shut down

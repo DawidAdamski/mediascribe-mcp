@@ -426,3 +426,29 @@ def test_sigterm_handler_kills_subprocess_groups(tmp_path: Path) -> None:
         server.kill()
         server.wait()
 
+
+@pytest.mark.parametrize(
+    ("reported", "requested", "expected"),
+    [
+        ("english", "auto", "en"),
+        ("Polish", "auto", "pl"),
+        ("en", "auto", "en"),
+        ("pt-BR", "auto", "pt-br"),
+        ("klingon", "auto", "und"),
+        ("", "auto", "und"),
+        (None, "de", "de"),
+        (42, "auto", "und"),
+    ],
+)
+def test_remote_language_code(reported: object, requested: str, expected: str) -> None:
+    from yt_transcript_mcp.whisper.remote import language_code
+
+    assert language_code(reported, requested) == expected
+
+
+def test_remote_result_language_is_iso(tmp_path: Path) -> None:
+    body = {"language": "english", "segments": [{"start": 0.0, "text": "hi"}]}
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    r = _remote(lambda req: httpx.Response(200, json=body)).transcribe(audio, "auto", 10)
+    assert r.language == "en"

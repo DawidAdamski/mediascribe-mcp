@@ -521,6 +521,35 @@ async def test_export_note_accepts_bare_id(client: Client[Any], store: Transcrip
     assert data is not None and data["transcript_uris"] == [f"transcript://{VID}.md"]
 
 
+async def test_export_note_uses_requested_lang(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    put(store, text="english words")
+    store.put(
+        Transcript(
+            video_id=VID,
+            url=URL,
+            title="Tytuł",
+            channel="Channel",
+            published=None,
+            duration_s=60,
+            language="pl",
+            source="youtube-captions-auto",
+            plain_text="polskie słowa",
+            timed_text="[0:00] polskie słowa",
+            created="2024-01-01T00:00:00+00:00",
+        )
+    )
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    async with Client(make(tmp_path, yt, backend, store, notes_dir=str(notes))) as c:
+        data = (await c.call_tool("export_note", {"urls": [URL], "lang": "pl"})).structured_content
+        assert data is not None
+        assert "polskie słowa" in Path(data["path"]).read_text(encoding="utf-8")
+        with pytest.raises(ToolError, match="lang=de"):
+            await c.call_tool("export_note", {"urls": [URL], "lang": "de"})
+
+
 async def test_export_note_with_notes_dir(
     tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
 ) -> None:
