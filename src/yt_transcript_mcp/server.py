@@ -1,4 +1,4 @@
-"""MCP layer: tools, the transcript resource, Tasks, auth and HTTP wiring.
+"""MCP layer: tools, the transcript resource, skills and prompts, Tasks, auth and HTTP wiring.
 
 Together with ``auth.py`` and ``http_guard.py`` this is the only code that knows
 FastMCP, Starlette or uvicorn; everything below it is plain Python.
@@ -13,12 +13,14 @@ clients without Tasks; they use the same work queue and limits.
 import asyncio
 import functools
 import inspect
+import re
 import secrets
 import shutil
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
+from importlib.resources import as_file, files
 from typing import Annotated, Any, Literal, TypeVar
 
 import anyio.to_thread
@@ -29,6 +31,7 @@ from fastmcp.dependencies import Progress
 from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.rate_limiting import SlidingWindowRateLimitingMiddleware
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from fastmcp_tasks import TasksExtension
 from mcp_types import ToolAnnotations
 from pydantic import Field
@@ -85,6 +88,7 @@ UNKNOWN_JOB_HINT = (
 JOB_HINT = "Poll job_status(job_id) every 10-30 s until status is 'done' or 'error'."
 NO_WHISPER_WARNING = "No Whisper backend: videos without captions cannot be transcribed"
 TASK_RESULT_TTL = timedelta(hours=1)
+_FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
 # Shared parameter types (validated by pydantic before a tool runs).
 Url = Annotated[str, Field(max_length=2048, description="YouTube video or playlist URL")]
@@ -372,6 +376,47 @@ async def _await_transcript(start: Callable[[], "Future[Transcript]"]) -> Transc
 
 def _entries_duration(entries: list[PlaylistEntry]) -> int:
     return sum(e.duration_s or 0 for e in entries)
+
+
+@functools.cache
+def _skill_body(name: str) -> str:
+    """A bundled skill's ``SKILL.md`` without its YAML frontmatter."""
+    text = (files("yt_transcript_mcp") / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    return _FRONTMATTER_RE.sub("", text, count=1).strip()
+
+
+def _skill_prompt(name: str, url: str, request: str, *extra: str) -> str:
+    lines = [_skill_body(name), "", f"Input: {url} {request}".rstrip(), *extra]
+    return "\n".join(lines)
+
+
+def _add_skills(mcp: FastMCP) -> None:
+    """Serve the bundled skills (SEP-2640) plus an MCP prompt fallback for each."""
+    # The provider reads the folders once, here, so a temporary path is enough.
+    with as_file(files("yt_transcript_mcp") / "skills") as path:
+        mcp.add_provider(SkillsDirectoryProvider(path))
+
+    @mcp.prompt(
+        name="youtube_video",
+        description="Summarise or answer questions about one YouTube video.",
+    )
+    def youtube_video(url: str, request: str = "") -> str:
+        return _skill_prompt("youtube-video", url, request)
+
+    @mcp.prompt(
+        name="youtube_playlist_synthesis",
+        description="Synthesise a whole YouTube playlist into common threads and claims.",
+    )
+    def youtube_playlist_synthesis(url: str, request: str = "") -> str:
+        return _skill_prompt("youtube-playlist-synthesis", url, request)
+
+    @mcp.prompt(
+        name="youtube_playlist_per_video",
+        description="Summarise and save a YouTube playlist one video at a time.",
+    )
+    def youtube_playlist_per_video(url: str, request: str = "", interactive: bool = False) -> str:
+        extra = ("Interactive mode: on",) if interactive else ()
+        return _skill_prompt("youtube-playlist-per-video", url, request, *extra)
 
 
 def build_server(
@@ -771,6 +816,7 @@ def build_server(
         mime_type="text/markdown",
     )(_user_errors(transcript_resource, error=ResourceError))
 
+    _add_skills(mcp)
     return mcp
 
 

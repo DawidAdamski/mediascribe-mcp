@@ -321,7 +321,11 @@ def _no_leak(text: str) -> None:
 
 
 async def test_masking_everywhere(
-    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+    tmp_path: Path,
+    yt: FakeYT,
+    backend: FakeBackend,
+    store: TranscriptStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     yt.meta_error = RuntimeError("/home/x")
     async with Client(make(tmp_path, yt, backend, store)) as c:
@@ -352,11 +356,22 @@ async def test_masking_everywhere(
             await c.read_resource(f"transcript://{VID}.md")
         _no_leak(str(exc.value))
 
-        # Prompt with a bad argument (prompts arrive in a later task; until then
-        # this exercises the unknown-prompt error path).
+        # Prompt with a bad argument: a real validation failure, not "unknown prompt".
         with pytest.raises(Exception) as exc:
             await c.get_prompt("youtube_playlist_per_video", {"url": "x", "interactive": "maybe"})
         _no_leak(str(exc.value))
+        assert "interactive" in str(exc.value)
+        assert "unknown prompt" not in str(exc.value).lower()
+
+        # Prompt whose rendering fails inside the server.
+        def broken_body(name: str) -> str:
+            raise RuntimeError("/home/x")
+
+        monkeypatch.setattr(server, "_skill_body", broken_body)
+        with pytest.raises(Exception) as exc:
+            await c.get_prompt("youtube_video", {"url": URL})
+        _no_leak(str(exc.value))
+        assert "unknown prompt" not in str(exc.value).lower()
 
         # A start_job job that ended in an internal error.
         started = (await c.call_tool("start_job", {"kind": "transcript", "url": URL})).data
