@@ -1,5 +1,15 @@
 # mediascribe-mcp
 
+[![CI](../../actions/workflows/ci.yml/badge.svg?branch=main)](../../actions/workflows/ci.yml)
+[![Security](../../actions/workflows/security.yml/badge.svg?branch=main)](../../actions/workflows/security.yml)
+[![Conformance](../../actions/workflows/conformance.yml/badge.svg?branch=main)](../../actions/workflows/conformance.yml)
+
+**Vulnerabilities:** [open Trivy findings](../../security/code-scanning?query=tool%3ATrivy)
+in the repository's code scanning tab, refreshed on every push to `main`. The
+Security badge is green only when its scans pass, which includes Trivy finding no
+HIGH or CRITICAL vulnerability with an available fix in the container image (plus
+the gitleaks and MCP scans). The links work on GitHub only.
+
 A self-hostable MCP server for transcribing media for AI assistants: YouTube
 videos and playlists today, local audio/video files over stdio, with more sources
 planned. For YouTube it reads the captions first and falls back to local or remote

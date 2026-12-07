@@ -161,7 +161,9 @@ without an account or API key:
   fallback if Cisco's scanner stops working keyless; it needs a Snyk account token,
   so it is not used.
 - **Dependencies and image:** `pip-audit` (in `ci.yml`), Trivy on the built image
-  (HIGH/CRITICAL, fixed only, database cached), a Trivy secret scan of the image
+  (HIGH/CRITICAL, fixed only, database cached; the same findings are uploaded as
+  SARIF to the repository's Security -> Code scanning tab, linked from the README),
+  a Trivy secret scan of the image
   and one CycloneDX SBOM as an artifact. The image secret scan skips exactly one path,
   `**/site-packages/yt_dlp/extractor` (`trivy-secret.yaml`): yt-dlp's extractors embed
   public upstream constants (site API keys, JWT-shaped client tokens) that Trivy's rules

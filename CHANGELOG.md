@@ -9,6 +9,9 @@
   `transcribe_file`, `transcribe_playlist` and `start_job`, limited to the default
   model plus `MEDIASCRIBE_WHISPER_MODELS` (`[invalid_argument]` otherwise);
   `server_status` lists them as `whisper_models`. Whisper queue keys include the model.
+- CI: Trivy image findings (HIGH/CRITICAL, fixed only) uploaded as SARIF to code
+  scanning; README status badges (CI, Security, Conformance) and a link to the
+  open Trivy alerts, without the owner's name (repository-relative URLs).
 
 ## [0.1.0]
 

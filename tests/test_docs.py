@@ -60,4 +60,12 @@ def test_relative_links_resolve(doc: Path) -> None:
         if re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
             continue
         path = target.split("#", 1)[0]
+        if doc.name == "README.md" and path.startswith("../../"):
+            # Repository-relative GitHub pages (badges, code scanning): GitHub
+            # resolves them against /<owner>/<repo>/blob/main/, so no owner name.
+            assert re.match(r"^\.\./\.\./(actions/workflows/[\w-]+\.yml|security/)", path), target
+            workflow = re.match(r"^\.\./\.\./actions/workflows/([\w-]+\.yml)", path)
+            if workflow:
+                assert (ROOT / ".github" / "workflows" / workflow.group(1)).exists(), target
+            continue
         assert (doc.parent / path).exists(), f"{doc.name}: broken link {target}"
