@@ -28,7 +28,7 @@ import uvicorn
 import yt_dlp.version
 from fastmcp import FastMCP
 from fastmcp.dependencies import Progress
-from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.exceptions import ResourceError, ToolError, ValidationError
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.rate_limiting import SlidingWindowRateLimitingMiddleware
 from fastmcp.skills.provider import SkillsDirectoryProvider
@@ -423,6 +423,20 @@ def _skill_prompt(name: str, url: str, request: str, *extra: str) -> str:
     return "\n".join(lines)
 
 
+_TRUE = frozenset({"true", "yes", "on", "1"})
+_FALSE = frozenset({"false", "no", "off", "0", ""})
+
+
+def _prompt_flag(name: str, value: str) -> bool:
+    """Parse a yes/no prompt argument. MCP sends prompt arguments as strings."""
+    norm = value.strip().lower()
+    if norm in _TRUE:
+        return True
+    if norm in _FALSE:
+        return False
+    raise ValidationError(f"{name} must be true/false, yes/no or 1/0 (empty means false)")
+
+
 def _add_skills(mcp: FastMCP) -> None:
     """Serve the bundled skills (SEP-2640) plus an MCP prompt fallback for each."""
     # The provider reads the folders once, here, so a temporary path is enough.
@@ -447,8 +461,8 @@ def _add_skills(mcp: FastMCP) -> None:
         name="youtube_playlist_per_video",
         description="Summarise and save a YouTube playlist one video at a time.",
     )
-    def youtube_playlist_per_video(url: str, request: str = "", interactive: bool = False) -> str:
-        extra = ("Interactive mode: on",) if interactive else ()
+    def youtube_playlist_per_video(url: str, request: str = "", interactive: str = "") -> str:
+        extra = ("Interactive mode: on",) if _prompt_flag("interactive", interactive) else ()
         return _skill_prompt("youtube-playlist-per-video", url, request, *extra)
 
 

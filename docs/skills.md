@@ -39,6 +39,6 @@ Goes through a playlist video by video, writing a separate summary and, with
 video of this playlist and save a note for each".
 
 **Interactive mode** is on when you ask to be asked before each video ("ask me
-before each one") or, with the prompt, when `interactive` is true. The agent then
+before each one") or, with the prompt, when `interactive` is "true" (or yes, 1). The agent then
 summarises one video, asks whether to save it, and only then moves on.
 Otherwise it summarises and saves everything without asking.

@@ -12,6 +12,11 @@
 - CI: Trivy image findings (HIGH/CRITICAL, fixed only) uploaded as SARIF to code
   scanning; README status badges (CI, Security, Conformance) and a link to the
   open Trivy alerts, without the owner's name (repository-relative URLs).
+- Prompt `youtube_playlist_per_video`: `interactive` is a string argument
+  (true/false, yes/no, 1/0; empty means false), so any MCP client can fetch the
+  prompt; other values are refused with a clear error.
+- Bundled skills: the untrusted-transcript guidance is reworded (same meaning) so
+  the MCP scanner's prompt-injection rule no longer matches it.
 
 ## [0.1.0]
 

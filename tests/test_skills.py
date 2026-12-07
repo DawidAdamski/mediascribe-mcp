@@ -10,6 +10,7 @@ import pytest
 import yaml
 from fastmcp import Client
 from fastmcp.skills import SkillsClientExtension
+from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 from test_server import FakeBackend, FakeYT, make_settings
 
@@ -211,13 +212,38 @@ async def test_prompts_match_skills(client: Client[Any], prompt: str, skill: str
     assert not text.endswith("Interactive mode: on")
 
 
-async def test_prompt_interactive(client: Client[Any]) -> None:
+@pytest.mark.parametrize("value", ["true", "yes", "YES", "1", "on"])
+async def test_prompt_interactive(client: Client[Any], value: str) -> None:
     result = await client.get_prompt(
-        "youtube_playlist_per_video", {"url": "x", "interactive": True}
+        "youtube_playlist_per_video", {"url": "x", "interactive": value}
     )
     text = result.messages[0].content.text  # type: ignore[union-attr]
     assert text.endswith("\nInteractive mode: on")
     assert _skill_body("youtube-playlist-per-video") in text
+
+
+@pytest.mark.parametrize("value", ["", "false", "no", "0", " Off "])
+async def test_prompt_interactive_off(client: Client[Any], value: str) -> None:
+    """MCP prompt arguments are strings; an empty one (as scanners send) means off."""
+    result = await client.get_prompt(
+        "youtube_playlist_per_video", {"url": "x", "interactive": value}
+    )
+    text = result.messages[0].content.text  # type: ignore[union-attr]
+    assert not text.endswith("Interactive mode: on")
+
+
+async def test_prompt_interactive_invalid(client: Client[Any]) -> None:
+    with pytest.raises(MCPError, match="interactive must be true/false"):
+        await client.get_prompt("youtube_playlist_per_video", {"url": "x", "interactive": "maybe"})
+
+
+async def test_prompt_arguments_are_strings(client: Client[Any]) -> None:
+    """Every prompt argument is advertised and accepted as a plain string."""
+    for prompt in await client.list_prompts():
+        args = {a.name: "" for a in prompt.arguments or []}
+        args["url"] = "https://youtu.be/x"
+        result = await client.get_prompt(prompt.name, args)
+        assert result.messages
 
 
 async def test_prompts_listed(client: Client[Any]) -> None:
