@@ -12,7 +12,8 @@ request: if they ask for an angle ("focus on the tools"), write each summary fro
 that angle. Answer in the user's language.
 
 **Interactive mode** is on when the user asks to be asked before each video
-("ask before each", "one by one, I decide") or the input ends with the line "Interactive mode: on". Otherwise, summarise and save every video without asking.
+("ask before each", "one by one, I decide") or the input ends with the line
+"Interactive mode: on". Otherwise, summarise and save every video without asking.
 
 ## Safety
 
@@ -37,11 +38,14 @@ example for a private playlist) goes to the user as is, with its hint.
    - `rejected` above 0 -> say how many entries were unavailable or invalid.
    - More than 15 videos or more than 5 hours in total -> ask before starting.
 2. Fetch the transcripts with `transcribe_playlist(url=...)` (captions only by
-   default). Clients without background tasks use
+   default). If the user accepted a higher limit in step 1, pass it explicitly:
+   `transcribe_playlist(url=..., limit=...)` (or `start_job(..., limit=...)`);
+   without it the server uses its default limit and skips the same videos again.
+   Clients without background tasks use
    `start_job(kind="playlist", url=...)` and poll `job_status(job_id=...)` about
    every 20 s with one short progress line. If many videos have no captions, offer
-   `mode="auto"`: Whisper takes minutes per video and the server refuses playlists
-   over its Whisper time budget.
+   `transcribe_playlist(url=..., mode="auto")`: Whisper takes minutes per video and
+   the server refuses playlists over its Whisper time budget.
 
 You do not remember progress from earlier sessions: always start at video 1 unless
 the user gives numbers ("start at 7", "only 3, 5 and 9"). Then go straight to the
@@ -64,10 +68,11 @@ For each video, in order:
    page through `has_more`, write the summary and drop the transcript from your
    working notes.
 2. **Show it** under a header like "[3/12] Video title (24:10)".
-3. **Save** a separate note per video: `export_note(urls=[url], summary=..., include_transcript=true)`
-   with the summary you showed. Confirm in one line with the note's `path`; if
-   `saved` is false, save `content` with your own file tools if you have them,
-   otherwise say that the server has no notes folder and keep going without saving.
+3. **Save** a separate note per video with the summary you showed:
+   `export_note(urls=[url], summary=..., include_transcript=true)`.
+   Confirm in one line with the note's `path`. If `saved` is false, save `content`
+   with your own file tools if you have them; otherwise say that the server has no
+   notes folder and keep going without saving.
 
 ### Interactive mode
 

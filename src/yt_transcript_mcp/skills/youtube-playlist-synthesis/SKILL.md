@@ -38,15 +38,19 @@ there are and their total duration.
 
 ## Stage 2 - fetch the transcripts
 
-Call `transcribe_playlist(url=...)`: captions only by default. Clients without
+Call `transcribe_playlist(url=...)`: captions only by default. If the user accepted
+a higher limit in stage 1, pass it explicitly: `transcribe_playlist(url=..., limit=...)`
+(or `start_job(kind="playlist", url=..., limit=...)`); without it the server falls
+back to its default limit and skips the same videos again. Clients without
 background tasks use `start_job(kind="playlist", url=...)` and poll
 `job_status(job_id=...)` about every 20 s, with one short progress line each time.
 The result is an index of `items` without the text.
 
 Items with an `error_code` are skipped; remember their titles and reasons for the
 end. If many videos failed because they have no captions, offer to rerun with
-`mode="auto"`: it uses Whisper, takes minutes per video, and the server refuses
-playlists over its Whisper time budget (see `limits` from `server_status()`).
+`transcribe_playlist(url=..., mode="auto")`: it uses Whisper, takes minutes per
+video, and the server refuses playlists over its Whisper time budget (see `limits`
+from `server_status()`).
 
 ## Stage 3 - summarise each video separately
 

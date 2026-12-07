@@ -21,27 +21,11 @@ SKILLS = ("youtube-video", "youtube-playlist-synthesis", "youtube-playlist-per-v
 SKILL_URIS = {f"skill://{name}/SKILL.md" for name in SKILLS}
 SKILLS_DIR = Path(str(files("yt_transcript_mcp") / "skills"))
 
-# Backticked identifiers that are tool parameters or literals, not result fields.
-PARAMS = {
-    "url",
-    "urls",
-    "request",
-    "mode",
-    "lang",
-    "limit",
-    "offset",
-    "timestamps",
-    "kind",
-    "job_id",
-    "summary",
-    "title",
-    "include_transcript",
-    "path",
-    "interactive",
-    "list",  # the YouTube URL query parameter (list=...)
-    "true",
-    "false",
-}
+# Standalone backticked identifiers that are tool parameters (e.g. "a higher `limit`").
+# Arguments inside a call such as `get_transcript(url=..., offset=...)` are checked
+# against that tool's own input schema instead (test_call_arguments_exist).
+PARAMS = {"limit"}
+CALL_RE = re.compile(r"\b([a-z_]+)\(([^()]*)\)")
 
 # Fields the brief names explicitly, with the model each belongs to.
 FIELD_MODELS: dict[str, tuple[type[BaseModel], ...]] = {
@@ -141,13 +125,44 @@ def test_no_legacy_names() -> None:
         assert legacy not in text, legacy
 
 
+async def tool_schemas(client: Client[Any]) -> dict[str, set[str]]:
+    return {t.name: set(t.input_schema.get("properties", {})) for t in await client.list_tools()}
+
+
+async def test_call_arguments_exist(client: Client[Any]) -> None:
+    """Each `tool(arg=...)` in the skills uses arguments of THAT tool."""
+    schemas = await tool_schemas(client)
+    bad: set[str] = set()
+    calls = 0
+    for span in backtick_spans(all_text()):
+        for name, args in CALL_RE.findall(span):
+            assert name in schemas, f"unknown tool {name}"
+            calls += 1
+            bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", args)
+            for arg in re.findall(r"\b([a-z_]+)=", bare):
+                if arg not in schemas[name]:
+                    bad.add(f"{name}({arg}=)")
+    assert calls >= 10, "expected the skills to spell out their tool calls"
+    assert not bad, f"arguments not in the tool's input schema: {sorted(bad)}"
+
+
+def test_call_argument_check_catches_wrong_tool() -> None:
+    # transcribe_playlist has `limit`, get_transcript does not: a global
+    # allowlist would accept both.
+    assert CALL_RE.findall("get_transcript(url=..., limit=5)") == [
+        ("get_transcript", "url=..., limit=5")
+    ]
+
+
 async def test_fields_exist(client: Client[Any]) -> None:
-    """Every backticked identifier is a tool, a known parameter or a result field."""
+    """Outside tool calls, every backticked identifier is a tool, a standalone
+    parameter from PARAMS or a field of some result model."""
     tools = await tool_names(client)
     fields = model_fields()
     unknown: set[str] = set()
     for span in backtick_spans(all_text()):
-        bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", span)  # literals are values, not names
+        bare = CALL_RE.sub("", span)  # calls are checked per tool above
+        bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", bare)  # literals are values, not names
         bare = re.sub(r"skill://\S*|\[[a-z_]+\]", "", bare)  # URIs and error codes
         for ident in re.findall(r"\b[a-z][a-z0-9_]*\b", bare):
             if ident not in tools and ident not in PARAMS and ident not in fields:
