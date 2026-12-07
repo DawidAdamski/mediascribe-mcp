@@ -10,7 +10,7 @@ from yt_transcript_mcp import youtube
 from yt_transcript_mcp.config import Settings, load_settings
 from yt_transcript_mcp.errors import FeatureDisabledError, InvalidUrlError, UserFacingError
 from yt_transcript_mcp.urls import parse_youtube_url, video_ref
-from yt_transcript_mcp.youtube import VideoMeta, YouTubeClient, _base_opts, _map_error, is_live
+from yt_transcript_mcp.youtube import VideoMeta, YouTubeClient, _base_opts, is_live, map_error
 
 VID = "dQw4w9WgXcQ"
 JSON3 = json.dumps({"events": [{"tStartMs": 1000, "segs": [{"utf8": "hello"}]}]})
@@ -189,7 +189,7 @@ def test_download_audio_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     o = fake.opts[0]
     assert o["max_filesize"] == 240 * 60 * 32_000 and callable(o["match_filter"])
     assert o["match_filter"]({"live_status": "is_live"}) is not None
-    assert o["match_filter"]({"live_status": "not_live"}) is None
+    assert o["match_filter"]({"live_status": "not_live", "duration": 9}) is None
 
 
 def test_ffmpeg_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,11 +213,15 @@ def test_ffmpeg_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "invalid_url",
             "Unsupported",
         ),
+        ("ERROR: This video has been removed by the uploader", "not_available", "removed"),
+        ("ERROR: Join this channel to get access (members-only)", "not_available", "members"),
+        ("ERROR: not available in your country", "not_available", "region"),
+        ("ERROR: This live event will begin in 2 hours", "not_available", "upcoming stream"),
         ("ERROR: boom /home/user/secret", "not_available", "YouTube request failed"),
     ],
 )
 def test_error_mapping(msg: str, code: str, needle: str) -> None:
-    err = _map_error(DownloadError(msg))
+    err = map_error(DownloadError(msg))
     assert isinstance(err, UserFacingError) and err.code == code and needle in err.message
     assert "/home" not in err.message
 
@@ -258,3 +262,69 @@ def test_real_ydl_rejects_non_youtube() -> None:
         pytest.raises(DownloadError, match="Unsupported URL|No suitable extractor"),
     ):
         ydl.extract_info("https://example.com/video.mp4", download=False)
+
+
+def _audio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: Fake) -> Path:
+    monkeypatch.setattr(youtube.shutil, "which", lambda _: "/usr/bin/ffmpeg")
+    return client(fake).download_audio(video_ref(VID), tmp_path, 60)
+
+
+def test_audio_filter_rejects_unknown_duration_with_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake()
+    orig = FakeYdl.download
+
+    def dl(self: FakeYdl, urls: list[str]) -> None:
+        assert self.opts["match_filter"]({"live_status": "not_live", "duration": None})
+        orig(self, urls)
+
+    monkeypatch.setattr(FakeYdl, "download", dl)
+    with pytest.raises(UserFacingError, match="unknown duration"):
+        _audio(tmp_path, monkeypatch, fake)
+
+
+def test_audio_filter_live_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Fake()
+
+    def dl(self: FakeYdl, urls: list[str]) -> None:
+        assert self.opts["match_filter"]({"live_status": "is_upcoming", "duration": 5})
+
+    monkeypatch.setattr(FakeYdl, "download", dl)
+    with pytest.raises(UserFacingError, match="live or upcoming"):
+        _audio(tmp_path, monkeypatch, fake)
+
+
+def test_audio_ignores_part_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(UserFacingError):
+        _audio(tmp_path, monkeypatch, Fake(files={"audio.webm.part": "x"}))
+
+
+def test_captions_reraise_fatal_errors() -> None:
+    fake = Fake()
+    fake.error = DownloadError("ERROR: Sign in to confirm you're not a bot")
+    with pytest.raises(UserFacingError, match="COOKIES_FILE"):
+        client(fake).fetch_captions(video_ref(VID), "en", meta(), {"subtitles": {"en": []}})
+
+
+def test_captions_swallow_subtitle_problems() -> None:
+    fake = Fake()
+    fake.error = DownloadError("ERROR: Unable to download subtitles: HTTP 429")
+    r = client(fake).fetch_captions(video_ref(VID), "en", meta(), {"subtitles": {"en": []}})
+    assert r is None
+
+
+def test_captions_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(youtube, "_MAX_SUBTITLE_BYTES", 5)
+    fake = Fake(files={"sub.en.json3": JSON3})
+    with pytest.raises(UserFacingError) as ei:
+        client(fake).fetch_captions(video_ref(VID), "en", meta(), {"subtitles": {"en": []}})
+    assert ei.value.code == "limit_exceeded"
+
+
+def test_non_str_titles_coerced() -> None:
+    m, _ = client(Fake({"title": 5, "channel": ["x"], "uploader": 3})).video_meta(video_ref(VID))
+    assert m.title == "" and m.channel is None
+    ref = parse_youtube_url("https://www.youtube.com/playlist?list=PLabcdefghijkl")
+    pm = client(Fake({"title": 1, "entries": [{"id": VID, "title": 2}]})).playlist(ref, 5)
+    assert pm.title is None and pm.entries[0].title is None

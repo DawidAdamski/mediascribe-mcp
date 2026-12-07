@@ -20,6 +20,7 @@ from .config import Settings
 from .errors import (
     FeatureDisabledError,
     InvalidUrlError,
+    LimitExceededError,
     NotAvailableError,
     UserFacingError,
 )
@@ -31,6 +32,12 @@ _MAX_LANG_LEN = 7
 _MAX_LANGS = 30
 _DESCRIPTION_MAX = 1500
 _AUDIO_BYTES_PER_S = 32_000  # ~256 kb/s
+_MAX_SUBTITLE_BYTES = 20 * 1024 * 1024
+_GENERIC_FAILURE = "YouTube request failed"
+
+
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 @dataclass
@@ -108,11 +115,19 @@ def _base_opts() -> dict[str, Any]:
     }
 
 
-def _map_error(exc: BaseException) -> UserFacingError:
+def map_error(exc: BaseException) -> UserFacingError:
     text = str(exc)
     low = text.lower()
     if "confirm your age" in low or "age-restricted" in low or "age restricted" in low:
         return NotAvailableError("Video is age-restricted")
+    if "live event will begin" in low:
+        return NotAvailableError("Video is an upcoming stream")
+    if "removed by the uploader" in low or "has been removed" in low:
+        return NotAvailableError("Video was removed")
+    if "members-only" in low or "members only" in low or "join this channel" in low:
+        return NotAvailableError("Video is members-only")
+    if "not available in your country" in low or "blocked it in your country" in low:
+        return NotAvailableError("Video is not available in your region")
     if "sign in to confirm" in low:
         return NotAvailableError(
             "YouTube asks to confirm you are not a bot; "
@@ -125,7 +140,7 @@ def _map_error(exc: BaseException) -> UserFacingError:
     if "unsupported url" in low or "no suitable extractor" in low:
         return InvalidUrlError("Unsupported URL")
     logger.debug("yt-dlp request failed: %s", text)
-    return NotAvailableError("YouTube request failed")
+    return NotAvailableError(_GENERIC_FAILURE)
 
 
 def _lang_codes(pool: Any) -> list[str]:
@@ -181,15 +196,15 @@ class YouTubeClient:
             with self._opts() as opts, self._factory(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
         except YoutubeDLError as e:
-            raise _map_error(e) from None
+            raise map_error(e) from None
         if not isinstance(info, dict):
-            raise NotAvailableError("YouTube request failed")
+            raise NotAvailableError(_GENERIC_FAILURE)
         manual = info.get("subtitles") or {}
         auto = info.get("automatic_captions") or {}
         meta = VideoMeta(
             video_id=ref.video_id,
-            title=str(info.get("title") or ""),
-            channel=info.get("channel") or info.get("uploader"),
+            title=_str_or_none(info.get("title")) or "",
+            channel=_str_or_none(info.get("channel")) or _str_or_none(info.get("uploader")),
             published=_published(info),
             duration_s=_int_or_none(info.get("duration")),
             live_status=info.get("live_status"),
@@ -228,12 +243,17 @@ class YouTubeClient:
                     with self._opts(extra) as opts, self._factory(opts) as ydl:
                         ydl.download([url])
                 except YoutubeDLError as e:
+                    mapped = map_error(e)
+                    if mapped.message != _GENERIC_FAILURE and "Unsupported" not in mapped.message:
+                        raise mapped from None
                     logger.debug("caption download failed: %s", e)
                     continue
                 files = sorted(p for p in Path(td).iterdir() if p.is_file())
                 if not files:
                     continue
                 f = next((p for p in files if p.suffix == ".json3"), files[0])
+                if f.stat().st_size > _MAX_SUBTITLE_BYTES:
+                    raise LimitExceededError("Subtitle file is too large")
                 raw = f.read_text(encoding="utf-8", errors="replace")
                 try:
                     segs = parse_json3(raw) if f.suffix == ".json3" else parse_vtt(raw)
@@ -257,9 +277,9 @@ class YouTubeClient:
             with self._opts(extra) as opts, self._factory(opts) as ydl:
                 info = ydl.extract_info(ref.playlist_url, download=False)
         except YoutubeDLError as e:
-            raise _map_error(e) from None
+            raise map_error(e) from None
         if not isinstance(info, dict):
-            raise NotAvailableError("YouTube request failed")
+            raise NotAvailableError(_GENERIC_FAILURE)
         entries: list[PlaylistEntry] = []
         rejected = 0
         for item in info.get("entries") or []:
@@ -272,14 +292,16 @@ class YouTubeClient:
                 rejected += 1
                 continue
             entries.append(
-                PlaylistEntry(vid, item.get("title"), _int_or_none(item.get("duration")))
+                PlaylistEntry(
+                    vid, _str_or_none(item.get("title")), _int_or_none(item.get("duration"))
+                )
             )
         total = _int_or_none(info.get("playlist_count"))
         skipped = None if total is None else max(total - len(entries) - rejected, 0)
         return PlaylistMeta(
             playlist_id=ref.playlist_id,
-            title=info.get("title"),
-            channel=info.get("channel") or info.get("uploader"),
+            title=_str_or_none(info.get("title")),
+            channel=_str_or_none(info.get("channel")) or _str_or_none(info.get("uploader")),
             total=total,
             entries=entries,
             rejected=rejected,
@@ -293,9 +315,15 @@ class YouTubeClient:
             raise FeatureDisabledError("ffmpeg is not installed")
         url = f"https://www.youtube.com/watch?v={ref.video_id}"
 
+        rejected: list[str] = []
+
         def match_filter(info: dict[str, Any], *, incomplete: bool = False) -> str | None:
             if info.get("live_status") in _LIVE_STATUSES or info.get("is_live"):
-                return "live streams are not supported"
+                rejected.append("Video is a live or upcoming stream")
+                return "live or upcoming stream"
+            if _int_or_none(info.get("duration")) is None:
+                rejected.append("Video has an unknown duration")
+                return "unknown duration"
             return None
 
         extra = {
@@ -310,17 +338,17 @@ class YouTubeClient:
             with self._opts(extra) as opts, self._factory(opts) as ydl:
                 ydl.download([url])
         except YoutubeDLError as e:
-            raise _map_error(e) from None
-        wavs = list(dest_dir.glob("audio.wav")) or list(dest_dir.glob("*.wav"))
-        if wavs:
-            return wavs[0]
-        others = [p for p in dest_dir.iterdir() if p.is_file()]
-        if not others:
-            raise NotAvailableError("Could not download the audio track")
-        return others[0]
+            raise map_error(e) from None
+        wav = dest_dir / "audio.wav"
+        if wav.is_file():
+            return wav
+        if rejected:
+            raise NotAvailableError(rejected[0])
+        raise NotAvailableError("Could not download the audio track")
 
 
 __all__ = [
+    "map_error",
     "CaptionResult",
     "PlaylistEntry",
     "PlaylistMeta",
