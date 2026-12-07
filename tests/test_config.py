@@ -6,7 +6,7 @@ import platformdirs
 import pytest
 from pydantic import ValidationError
 
-from mediascribe_mcp.config import load_settings
+from mediascribe_mcp.config import load_settings, parse_cookies_from_browser
 from mediascribe_mcp.errors import ConfigError, UserFacingError
 from mediascribe_mcp.templating import make_environment
 
@@ -36,6 +36,7 @@ def test_defaults() -> None:
     assert s.whisper_remote_token is None
     assert s.whisper_timeout_min == 120
     assert s.ytdlp_cookies_file is None
+    assert s.ytdlp_cookies_from_browser is None
     assert s.max_duration_min == 240
     assert s.playlist_limit == 25
     assert s.playlist_max == 100
@@ -255,3 +256,54 @@ def test_numeric_bounds_accept_edges() -> None:
         }
     )
     assert (s.port, s.playlist_max_whisper_min, s.playlist_limit) == (65535, 0, 1)
+
+
+def test_cookies_from_browser_stdio() -> None:
+    s = load_settings({"MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER": "firefox:Profile 1"})
+    assert s.ytdlp_cookies_from_browser == "firefox:Profile 1"
+    assert parse_cookies_from_browser("chrome+GNOMEKEYRING:Default::none") == (
+        "chrome",
+        "Default",
+        "GNOMEKEYRING",
+        "none",
+    )
+    assert parse_cookies_from_browser("Chrome") == ("chrome", None, None, None)
+
+
+@pytest.mark.parametrize("spec", ["netscape", "chrome+nokeyring", "/etc/passwd"])
+def test_cookies_from_browser_invalid(spec: str) -> None:
+    with pytest.raises(ConfigError, match="COOKIES_FROM_BROWSER"):
+        load_settings({"MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER": spec})
+
+
+def test_cookies_from_browser_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import yt_dlp
+
+    monkeypatch.delattr(yt_dlp, "parse_options")
+    assert parse_cookies_from_browser("safari") == ("safari", None, None, None)
+    assert parse_cookies_from_browser("chrome:Profile 2") == ("chrome", "Profile 2", None, None)
+    for bad in ("netscape", "chrome+GNOMEKEYRING", "chrome::container", "chrome:a:b"):
+        with pytest.raises(ConfigError, match="BROWSER"):
+            parse_cookies_from_browser(bad)
+
+
+def test_cookies_from_browser_and_file_exclusive(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="only one"):
+        load_settings(
+            {
+                "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER": "chrome",
+                "MEDIASCRIBE_YTDLP_COOKIES_FILE": str(tmp_path / "c.txt"),
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"MEDIASCRIBE_TRANSPORT": "http", "MEDIASCRIBE_AUTH_TOKEN": TOKEN},
+        {"MEDIASCRIBE_IN_CONTAINER": "true"},
+    ],
+)
+def test_cookies_from_browser_local_only(env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="local stdio"):
+        load_settings({**env, "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER": "chrome"})

@@ -107,8 +107,9 @@ Clients without Skills support get the same instructions as MCP prompts
 
 - **Server IPs are often blocked.** From a data-centre or hosting IP YouTube
   frequently answers "confirm you are not a bot". Run the server from a home or
-  office connection, or provide cookies (`MEDIASCRIBE_YTDLP_COOKIES_FILE`). Cookies give
-  access to the Google account they came from; use a separate account. See
+  office connection, or provide cookies (`MEDIASCRIBE_YTDLP_COOKIES_FILE`, or for a
+  local stdio server `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER`). Cookies give access to
+  the Google account they came from; use a separate account. See
   [docs/security.md](docs/security.md) and [docs/troubleshooting.md](docs/troubleshooting.md).
 - **Copyright.** Transcripts are copyrighted material of the video's authors.
   Use them for personal purposes (notes, study, search); do not republish them.

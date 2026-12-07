@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER`: read YouTube cookies from a local
+  browser profile (yt-dlp `--cookies-from-browser` syntax). Local stdio only;
+  refused over HTTP, in a container and together with `MEDIASCRIBE_YTDLP_COOKIES_FILE`.
+
 ## [0.1.0]
 
 First public release of `mediascribe-mcp`: MCP server for transcribing media,

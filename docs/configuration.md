@@ -49,6 +49,7 @@ The only command line option is `serve --transport stdio|http`, which overrides
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MEDIASCRIBE_YTDLP_COOKIES_FILE` | none | Netscape cookies file for yt-dlp. Gives access to the account it came from: see [security](security.md). |
+| `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER` | none | Read YouTube cookies straight from a local browser, in yt-dlp's `--cookies-from-browser` syntax `BROWSER[+KEYRING][:PROFILE][::CONTAINER]` (e.g. `firefox`, `chrome:Profile 1`); browsers: brave, chrome, chromium, edge, firefox, opera, safari, vivaldi, whale. Local stdio only: refused with `MEDIASCRIBE_TRANSPORT=http` or in a container, and together with `MEDIASCRIBE_YTDLP_COOKIES_FILE`. See [troubleshooting](troubleshooting.md) and [security](security.md). |
 | `MEDIASCRIBE_MAX_DURATION_MIN` | `240` | Longest video (minutes) accepted for Whisper (at least 1). |
 | `MEDIASCRIBE_PLAYLIST_LIMIT` | `25` | Default number of videos taken from a playlist when the call gives no `limit`. At least 1; must not exceed `MEDIASCRIBE_PLAYLIST_MAX`. |
 | `MEDIASCRIBE_PLAYLIST_MAX` | `100` | Hard cap on videos per playlist call (at least 1). |

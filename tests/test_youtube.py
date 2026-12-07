@@ -206,7 +206,7 @@ def test_ffmpeg_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         (
             "ERROR: Sign in to confirm you're not a bot",
             "not_available",
-            "MEDIASCRIBE_YTDLP_COOKIES_FILE",
+            "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER for a local stdio server",
         ),
         ("ERROR: Private video. Sign in", "not_available", "private video"),
         ("ERROR: Video unavailable", "not_available", "unavailable"),
@@ -250,6 +250,20 @@ def test_cookies_copied_per_call(tmp_path: Path) -> None:
     assert not Path(seen).parent.exists()
     assert src.read_text(encoding="utf-8") == "# Netscape\nsecret"
     assert stat.S_IMODE(src.stat().st_mode) == 0o644
+
+
+def test_cookies_from_browser_passed_to_ytdlp() -> None:
+    fake = Fake({"title": "x"})
+    client(fake, ytdlp_cookies_from_browser="firefox:work").video_meta(video_ref(VID))
+    (opts,) = fake.opts
+    assert opts["cookiesfrombrowser"] == ("firefox", "work", None, None)
+    assert "cookiefile" not in opts
+
+
+def test_no_browser_cookies_by_default() -> None:
+    fake = Fake({"title": "x"})
+    client(fake).video_meta(video_ref(VID))
+    assert "cookiesfrombrowser" not in fake.opts[0]
 
 
 def test_playlist_ref_rejected_for_video_meta() -> None:

@@ -2,6 +2,7 @@
 
 import ipaddress
 import os
+import re
 from collections.abc import Mapping
 from contextvars import ContextVar
 from pathlib import Path
@@ -75,6 +76,8 @@ class Settings(BaseSettings):
     whisper_timeout_min: int = Field(default=120, ge=1)
 
     ytdlp_cookies_file: Path | None = None
+    # yt-dlp's BROWSER[+KEYRING][:PROFILE][::CONTAINER]; local stdio only.
+    ytdlp_cookies_from_browser: str | None = None
     max_duration_min: int = Field(default=240, ge=1)
     playlist_limit: int = Field(default=25, ge=1)
     playlist_max: int = Field(default=100, ge=1)
@@ -147,6 +150,48 @@ class Settings(BaseSettings):
         return "float16" if self.whisper_device == "cuda" else "int8"
 
 
+BrowserSpec = tuple[str, str | None, str | None, str | None]
+# Used only when yt-dlp's own option parser is unavailable.
+_FALLBACK_BROWSERS = frozenset(
+    {"brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale"}
+)
+_FALLBACK_BROWSER_RE = re.compile(r"^(?P<name>[A-Za-z]+)(?::(?P<profile>[^:]+))?$")
+
+
+def _parse_browser_fallback(spec: str) -> BrowserSpec:
+    m = _FALLBACK_BROWSER_RE.fullmatch(spec.strip())
+    if m is None or m.group("name").lower() not in _FALLBACK_BROWSERS:
+        raise ConfigError(
+            "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER must be BROWSER[:PROFILE] with BROWSER one "
+            f"of: {', '.join(sorted(_FALLBACK_BROWSERS))}"
+        )
+    return (m.group("name").lower(), m.group("profile"), None, None)
+
+
+def parse_cookies_from_browser(spec: str) -> BrowserSpec:
+    """yt-dlp's ``cookiesfrombrowser`` tuple (browser, profile, keyring, container).
+
+    Parsed by yt-dlp itself (same syntax and validation as ``--cookies-from-browser``);
+    a strict ``browser[:profile]`` regex is the fallback if that API is missing.
+    """
+    try:
+        import yt_dlp
+
+        parse = yt_dlp.parse_options
+    except (ImportError, AttributeError):
+        return _parse_browser_fallback(spec)
+    try:
+        parsed = parse(["--ignore-config", "--cookies-from-browser", spec])
+    except (Exception, SystemExit) as e:
+        lines = [ln for ln in str(e).splitlines() if "error:" in ln]
+        detail = lines[-1].split("error:", 1)[1].strip() if lines else "invalid value"
+        raise ConfigError(f"MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER: {detail}") from None
+    value = parsed.ydl_opts.get("cookiesfrombrowser")
+    if not isinstance(value, tuple) or len(value) != 4:
+        raise ConfigError("MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER: invalid value")
+    return (str(value[0]), value[1], value[2], value[3])
+
+
 def _validate_token(token: str) -> None:
     if not (32 <= len(token) <= 256):
         raise ConfigError("MEDIASCRIBE_AUTH_TOKEN must be 32-256 characters long")
@@ -184,6 +229,19 @@ def _validate(s: Settings) -> None:
         raise ConfigError(
             "MEDIASCRIBE_WHISPER_REMOTE_URL must use https unless the host is loopback"
         )
+    if s.ytdlp_cookies_from_browser is not None:
+        if s.ytdlp_cookies_file is not None:
+            raise ConfigError(
+                "Set only one of MEDIASCRIBE_YTDLP_COOKIES_FILE and "
+                "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER"
+            )
+        if s.transport == "http" or s.in_container:
+            raise ConfigError(
+                "MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER is only for a local stdio server: a "
+                "network-exposed server or a container must not use the operator's browser "
+                "cookies. Use MEDIASCRIBE_YTDLP_COOKIES_FILE with a separate account instead"
+            )
+        parse_cookies_from_browser(s.ytdlp_cookies_from_browser)
     if s.notes_dir is not None and not s.notes_dir.is_dir():
         raise ConfigError(
             f"MEDIASCRIBE_NOTES_DIR does not exist or is not a directory: {s.notes_dir}"

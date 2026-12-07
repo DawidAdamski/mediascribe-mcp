@@ -77,12 +77,28 @@ Long transcripts come in pages. When `has_more` is true, call again with
 
 ## "YouTube asks to confirm you are not a bot"
 
-YouTube blocks many data-centre and VPN addresses. Run the server from a
-residential connection, or export cookies of a **separate** Google account in
-Netscape format, mount the file as a secret and set `MEDIASCRIBE_YTDLP_COOKIES_FILE`
-(see the commented lines in `docker/compose.yaml`). Read the cookie warning in
-[security.md](security.md) first. Age-restricted, members-only and private videos
-need cookies of an account that may watch them.
+YouTube blocks many data-centre and VPN addresses, and rate-limits (HTTP 429)
+or bot-checks addresses that make many requests. Such blocks usually clear by
+themselves within a few hours, so waiting is often enough. Otherwise give yt-dlp
+the cookies of a logged-in account, in one of two ways (read the cookie warning in
+[security.md](security.md) first; use a **separate** Google account, never your
+main one):
+
+- **Cookies file (any setup, also Docker/HTTP).** Export the cookies of the account
+  in Netscape format, mount the file as a secret and set
+  `MEDIASCRIBE_YTDLP_COOKIES_FILE` (see the commented lines in `docker/compose.yaml`).
+- **From the browser (local stdio only).** Log in to YouTube with the separate
+  account in a browser profile on the same machine and set
+  `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER`, for example `chrome:Profile 2` or
+  `firefox`. yt-dlp reads the cookies on each request, so they stay fresh. On
+  macOS the first use of a Chromium-based browser (Chrome, Brave, Edge, ...) shows
+  a Keychain prompt asking to let the server's Python read "Chrome Safe Storage":
+  allow it (or "Always Allow") so the cookies can be decrypted; Safari may need
+  Full Disk Access for the terminal or client that starts the server. The setting
+  is refused over HTTP and in a container, by design.
+
+Age-restricted, members-only and private videos need cookies of an account that
+may watch them.
 
 ## `[busy]` errors
 

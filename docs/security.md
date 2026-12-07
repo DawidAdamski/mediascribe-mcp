@@ -121,6 +121,13 @@ the file as a read-only secret, never bake it into an image, and rotate it
 temporary file with mode 0600 per call and removes it afterwards. Using an
 account for automated access can still get it blocked by YouTube.
 
+`MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER` reads the same kind of session straight
+from a browser profile, so it carries the same risk: the server can act as every
+Google account logged in to that profile. Point it at a profile that holds only
+the separate account. It is local-only by design: the server refuses to start
+with it over HTTP or in a container, because a network-exposed server must never
+spend the operator's own browser session on behalf of remote clients.
+
 ## Verification
 
 Each change is checked in CI with account-free tools (details in the next

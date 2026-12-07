@@ -261,7 +261,10 @@ def build_status(
         whisper_warning=None if backend_name else NO_WHISPER_WARNING,
         ffmpeg=shutil.which("ffmpeg") is not None,
         yt_dlp_version=yt_dlp.version.__version__,
-        cookies=settings.ytdlp_cookies_file is not None,
+        cookies=(
+            settings.ytdlp_cookies_file is not None
+            or settings.ytdlp_cookies_from_browser is not None
+        ),
         notes_enabled=settings.notes_dir is not None,
         limits=limits,
         cached_transcripts=cached_transcripts,

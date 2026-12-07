@@ -16,7 +16,7 @@ import yt_dlp
 from yt_dlp.utils import YoutubeDLError
 
 from .captions import Segment, parse_json3, parse_vtt, pick_lang
-from .config import Settings
+from .config import Settings, parse_cookies_from_browser
 from .errors import (
     FeatureDisabledError,
     InvalidUrlError,
@@ -130,8 +130,9 @@ def map_error(exc: BaseException) -> UserFacingError:
         return NotAvailableError("Video is not available in your region")
     if "sign in to confirm" in low:
         return NotAvailableError(
-            "YouTube asks to confirm you are not a bot; "
-            "provide cookies via MEDIASCRIBE_YTDLP_COOKIES_FILE"
+            "YouTube asks to confirm you are not a bot; provide cookies via "
+            "MEDIASCRIBE_YTDLP_COOKIES_FILE, or MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER "
+            "for a local stdio server"
         )
     if "private video" in low:
         return NotAvailableError("Video is a private video")
@@ -168,12 +169,17 @@ class YouTubeClient:
     ) -> None:
         self._settings = settings
         self._factory: Callable[[dict[str, Any]], Any] = ydl_factory or yt_dlp.YoutubeDL
+        browser = settings.ytdlp_cookies_from_browser
+        self._browser = parse_cookies_from_browser(browser) if browser else None
 
     @contextmanager
     def _opts(self, extra: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
-        """Base options plus a per-call 0600 copy of the cookies file (removed on exit)."""
+        """Base options plus a per-call 0600 copy of the cookies file (removed on exit),
+        or the browser to read cookies from (local stdio only, checked at start-up)."""
         opts = _base_opts()
         opts.update(extra or {})
+        if self._browser is not None:
+            opts["cookiesfrombrowser"] = self._browser
         cookies = self._settings.ytdlp_cookies_file
         if cookies is None:
             yield opts
