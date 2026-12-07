@@ -1,0 +1,98 @@
+"""Local whisper backend: runs the worker in a subprocess with a hard timeout."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Literal
+
+from ..captions import Segment
+from ..errors import NotAvailableError, TimeoutExceededError
+from ..logging_setup import logger
+from .base import WhisperResult
+
+WORKER_CMD = (sys.executable, "-m", "yt_transcript_mcp.whisper.worker")
+
+
+def kill_group(proc: "subprocess.Popen[Any]") -> None:
+    """Kill the process and everything it spawned (it leads its own session)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+
+
+def parse_segments(items: list[dict[str, Any]]) -> list[Segment]:
+    out: list[Segment] = []
+    for item in items:
+        text = str(item.get("text", "")).strip()
+        if text:
+            out.append(Segment(start=float(item["start"]), text=text))
+    return out
+
+
+class LocalBackend:
+    """Transcribes through `python -m yt_transcript_mcp.whisper.worker`.
+
+    `cmd` overrides the worker command (tests, custom launchers); it must read the
+    JSON request on stdin and print one JSON result on stdout.
+    """
+
+    def __init__(
+        self,
+        engine: Literal["mlx", "faster"],
+        model: str,
+        device: str,
+        compute: str,
+        cmd: Sequence[str] | None = None,
+    ) -> None:
+        self.name: str = engine
+        self.engine = engine
+        self.model = model
+        self.device = device
+        self.compute = compute
+        self._cmd = list(cmd) if cmd is not None else list(WORKER_CMD)
+
+    def transcribe(self, audio: Path, lang: str, timeout_s: int) -> WhisperResult:
+        request = json.dumps(
+            {
+                "engine": self.engine,
+                "model": self.model,
+                "device": self.device,
+                "compute": self.compute,
+                "audio": str(audio),
+                "lang": lang,
+            }
+        )
+        proc = subprocess.Popen(
+            self._cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = proc.communicate(request, timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            kill_group(proc)
+            proc.communicate()
+            raise TimeoutExceededError(
+                f"Local transcription exceeded the {timeout_s}s limit"
+            ) from None
+        if proc.returncode != 0:
+            logger.error("whisper worker exited with %s: %s", proc.returncode, stderr[-1000:])
+            raise NotAvailableError("Local transcription failed")
+        try:
+            data = json.loads(stdout)
+            return WhisperResult(
+                segments=parse_segments(data["segments"]),
+                language=str(data.get("language") or lang),
+                source=str(data["source"]),
+            )
+        except (ValueError, KeyError, TypeError):
+            logger.error("whisper worker returned malformed output")
+            raise NotAvailableError("Local transcription failed") from None

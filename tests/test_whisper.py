@@ -1,0 +1,217 @@
+import io
+import json
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from yt_transcript_mcp import whisper
+from yt_transcript_mcp.config import load_settings
+from yt_transcript_mcp.errors import ConfigError, NotAvailableError, TimeoutExceededError
+from yt_transcript_mcp.whisper import worker
+from yt_transcript_mcp.whisper.local import LocalBackend
+from yt_transcript_mcp.whisper.remote import RemoteBackend
+
+
+def _settings(**env: str):
+    return load_settings({f"YTMCP_{k.upper()}": v for k, v in env.items()})
+
+
+def _only(monkeypatch: pytest.MonkeyPatch, *available: str) -> None:
+    monkeypatch.setattr(whisper, "_importable", lambda name: name in available)
+
+
+def test_select_off() -> None:
+    assert whisper.select_backend(_settings(whisper_backend="off")) is None
+
+
+def test_select_auto_prefers_mlx(monkeypatch: pytest.MonkeyPatch) -> None:
+    _only(monkeypatch, "mlx_whisper", "faster_whisper")
+    b = whisper.select_backend(_settings())
+    assert isinstance(b, LocalBackend) and b.engine == "mlx"
+
+
+def test_select_auto_falls_back_to_faster(monkeypatch: pytest.MonkeyPatch) -> None:
+    _only(monkeypatch, "faster_whisper")
+    b = whisper.select_backend(_settings())
+    assert isinstance(b, LocalBackend) and b.engine == "faster"
+
+
+def test_select_auto_remote_then_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    _only(monkeypatch)
+    assert whisper.select_backend(_settings()) is None
+    b = whisper.select_backend(_settings(whisper_remote_url="https://w.example.com/"))
+    assert isinstance(b, RemoteBackend) and b.url == "https://w.example.com"
+
+
+def test_explicit_backend_missing_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    _only(monkeypatch)
+    with pytest.raises(ConfigError):
+        whisper.select_backend(_settings(whisper_backend="mlx"))
+
+
+def test_compute_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    _only(monkeypatch, "faster_whisper")
+    cpu = whisper.select_backend(_settings(whisper_device="cpu"))
+    auto = whisper.select_backend(_settings())
+    cuda = whisper.select_backend(_settings(whisper_device="cuda"))
+    custom = whisper.select_backend(_settings(whisper_compute="int8_float16"))
+    assert [b.compute for b in (cpu, auto, cuda, custom)] == [  # type: ignore[union-attr]
+        "int8",
+        "int8",
+        "float16",
+        "int8_float16",
+    ]
+
+
+def test_mlx_repo_alias() -> None:
+    assert worker.mlx_repo("large-v3-turbo") == "mlx-community/whisper-large-v3-turbo"
+    assert worker.mlx_repo("org/custom") == "org/custom"
+    assert worker.mlx_repo("base") == "mlx-community/whisper-base-mlx"
+
+
+def _local(code: str) -> LocalBackend:
+    return LocalBackend("faster", "x", "cpu", "int8", cmd=[sys.executable, "-c", code])
+
+
+def test_local_timeout_kills() -> None:
+    t = time.monotonic()
+    with pytest.raises(TimeoutExceededError):
+        _local("import time; time.sleep(30)").transcribe(Path("a.wav"), "pl", 1)
+    assert time.monotonic() - t < 5
+
+
+def test_local_parses_worker_json() -> None:
+    out = {
+        "language": "pl",
+        "segments": [{"start": 1.5, "text": "hej"}],
+        "source": "whisper-faster/x",
+    }
+    r = _local(f"import sys; sys.stdin.read(); print({json.dumps(out)!r})").transcribe(
+        Path("a.wav"), "pl", 10
+    )
+    assert (r.language, r.source) == ("pl", "whisper-faster/x")
+    assert [(s.start, s.text) for s in r.segments] == [(1.5, "hej")]
+
+
+def test_local_nonzero_exit() -> None:
+    with pytest.raises(NotAvailableError):
+        _local("import sys; sys.exit(3)").transcribe(Path("a.wav"), "pl", 10)
+
+
+def test_local_sends_request_on_stdin() -> None:
+    code = (
+        "import sys, json; r = json.load(sys.stdin);"
+        "print(json.dumps({'language': r['lang'], 'source': r['engine'],"
+        "'segments': [{'start': 0, 'text': r['audio']}]}))"
+    )
+    r = _local(code).transcribe(Path("a.wav"), "de", 10)
+    assert r.language == "de" and r.segments[0].text == "a.wav"
+
+
+def test_worker_ignores_stdout_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+    def noisy(req: dict, language: str | None) -> dict:  # type: ignore[type-arg]
+        print("garbage {not json} 100%|####|")
+        return {"segments": [], "language": "pl", "source": "whisper-faster/x"}
+
+    monkeypatch.setattr(worker, "_run_faster", noisy)
+    out = io.StringIO()
+    stdin = io.StringIO(json.dumps({"engine": "faster", "lang": "pl"}))
+    assert worker.main(stdin, out) == 0
+    assert json.loads(out.getvalue())["language"] == "pl"
+
+
+def _verbose(lang: str = "pl") -> dict:  # type: ignore[type-arg]
+    return {
+        "language": lang,
+        "segments": [{"start": 2.0, "text": " cześć "}, {"start": 3.0, "text": " "}],
+    }
+
+
+def _remote(handler, **kw):  # type: ignore[no-untyped-def]
+    return RemoteBackend(
+        "https://w.example.com/",
+        "whisper-1",
+        kw.get("token", "t"),
+        transport=httpx.MockTransport(handler),
+        compress=lambda p: p,
+    )
+
+
+def test_remote_parses_verbose_json(tmp_path: Path) -> None:
+    seen: dict = {}  # type: ignore[type-arg]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["url"] = str(req.url)
+        seen["auth"] = req.headers["authorization"]
+        seen["body"] = req.content
+        return httpx.Response(200, json=_verbose())
+
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    r = _remote(handler).transcribe(audio, "pl", 10)
+    assert seen["url"] == "https://w.example.com/v1/audio/transcriptions"
+    assert seen["auth"] == "Bearer t"
+    assert b'name="model"\r\n\r\nwhisper-1' in seen["body"]
+    assert b'name="language"\r\n\r\npl' in seen["body"]
+    assert [(s.start, s.text) for s in r.segments] == [(2.0, "cześć")]
+    assert r.source == "whisper-remote/whisper-1"
+    assert audio.exists()  # compress returned the input itself: not deleted
+
+
+def test_remote_omits_language_for_auto(tmp_path: Path) -> None:
+    seen: dict = {}  # type: ignore[type-arg]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["body"] = req.content
+        return httpx.Response(200, json=_verbose())
+
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    _remote(handler).transcribe(audio, "auto", 10)
+    assert b'name="language"' not in seen["body"]
+
+
+def test_remote_response_too_large(tmp_path: Path) -> None:
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    big = httpx.Response(200, content=b"x" * (20 * 1024 * 1024 + 1))
+    with pytest.raises(NotAvailableError):
+        _remote(lambda r: big).transcribe(audio, "pl", 10)
+
+
+def test_remote_http_error_and_timeout(tmp_path: Path) -> None:
+    audio = tmp_path / "a.opus"
+    audio.write_bytes(b"x")
+    with pytest.raises(NotAvailableError):
+        _remote(lambda r: httpx.Response(500)).transcribe(audio, "pl", 10)
+
+    def boom(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=req)
+
+    with pytest.raises(TimeoutExceededError):
+        _remote(boom).transcribe(audio, "pl", 10)
+
+
+def test_remote_deletes_compressed_file_next_to_input(tmp_path: Path) -> None:
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    made: list[Path] = []
+
+    def compress(p: Path) -> Path:
+        out = p.with_suffix(".opus")
+        out.write_bytes(b"y")
+        made.append(out)
+        return out
+
+    b = RemoteBackend(
+        "https://w.example.com",
+        "m",
+        None,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=_verbose())),
+        compress=compress,
+    )
+    b.transcribe(audio, "pl", 10)
+    assert made and not made[0].exists() and audio.exists()
