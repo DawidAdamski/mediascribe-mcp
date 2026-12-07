@@ -1,0 +1,15 @@
+# CUDA overlay (needs the NVIDIA Container Toolkit):
+#   docker compose -f docker/compose.yaml -f docker/compose.cuda.yaml up -d --build
+services:
+  yt-transcript-mcp:
+    image: yt-transcript-mcp:local-cuda
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

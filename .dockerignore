@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.superpowers
+dist
+build
+docker/secrets
+docker/notes
+__pycache__
+*.py[cod]
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage
+tests
+docs

@@ -10,3 +10,6 @@ dist/
 build/
 *.egg-info/
 .coverage
+docker/secrets/*
+!docker/secrets/.gitkeep
+docker/notes/

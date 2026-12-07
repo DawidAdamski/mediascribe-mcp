@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+# CUDA image (amd64 only). nvidia/cuda 12.4.1 "-cudnn-" tags ship CUDA 12 + cuDNN 9
+# (label com.nvidia.cudnn.version=9.1.0.70-1), as required by ctranslate2.
+# Digest = manifest list of nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04.
+ARG CUDA_BASE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04@sha256:2fcc4280646484290cc50dce5e65f388dd04352b07cbe89a635703bd1f9aedb6
+
+FROM ${CUDA_BASE} AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy UV_COMPILE_BYTECODE=0
+RUN uv python install 3.12
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
+COPY src ./src
+RUN uv sync --frozen --no-dev --extra faster --python 3.12
+
+FROM ${CUDA_BASE}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /data/cache /data/models /data/notes \
+    && chown -R 10001:10001 /data
+COPY --from=build /opt/python /opt/python
+COPY --from=build /app /app
+ENV YTMCP_TRANSPORT=http \
+    YTMCP_HOST=0.0.0.0 \
+    YTMCP_IN_CONTAINER=true \
+    YTMCP_CACHE_DIR=/data/cache \
+    YTMCP_WHISPER_DEVICE=cuda \
+    HF_HOME=/data/models \
+    HOME=/tmp \
+    PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+WORKDIR /app
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/app/.venv/bin/python","-c","import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3).status==200 else 1)"]
+CMD ["/app/.venv/bin/yt-transcript-mcp", "serve"]
