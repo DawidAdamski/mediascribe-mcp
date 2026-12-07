@@ -15,7 +15,7 @@ from yt_transcript_mcp.errors import ConfigError, NotAvailableError, TimeoutExce
 from yt_transcript_mcp.whisper import local as local_mod
 from yt_transcript_mcp.whisper import worker
 from yt_transcript_mcp.whisper.local import LocalBackend
-from yt_transcript_mcp.whisper.remote import RemoteBackend
+from yt_transcript_mcp.whisper.remote import RemoteBackend, compress_opus
 
 
 def _settings(**env: str):
@@ -296,3 +296,40 @@ def test_malformed_segments_are_not_available(tmp_path: Path, segments: object) 
     resp = httpx.Response(200, json={"segments": segments})
     with pytest.raises(NotAvailableError):
         _remote(lambda r: resp).transcribe(audio, "pl", 10)
+
+
+def test_timeout_kills_grandchild_after_leader_exited(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pid"
+    code = (
+        "import subprocess, sys\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(p.pid))\n"
+    )  # leader exits at once; the grandchild keeps stdout/stderr open
+    with pytest.raises(TimeoutExceededError):
+        _local(code).transcribe(Path("a.wav"), "pl", 2)
+    assert _wait_dead(int(pidfile.read_text()))
+
+
+def test_ffmpeg_path_interrupt_kills_group(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake = tmp_path / "bin" / "ffmpeg"
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\nsleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    killed: list[int] = []
+    real_kill = local_mod.kill_group
+
+    def spy(proc):  # type: ignore[no-untyped-def]
+        killed.append(proc.pid)
+        real_kill(proc)
+
+    def boom(self, *a, **k):  # type: ignore[no-untyped-def]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(local_mod, "kill_group", spy)
+    monkeypatch.setattr(subprocess.Popen, "communicate", boom)
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    with pytest.raises(KeyboardInterrupt):
+        compress_opus(audio)
+    assert len(killed) == 1 and _wait_dead(killed[0])

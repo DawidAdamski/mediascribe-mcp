@@ -35,10 +35,13 @@ def communicate_or_kill(
     """
     try:
         return proc.communicate(data, timeout=timeout_s)
+    except BaseException:
+        # Kill the group even if the leader already exited: a child may still hold
+        # the pipes. killpg on an empty group is harmless (handled in kill_group).
+        kill_group(proc)
+        proc.wait()
+        raise
     finally:
-        if proc.poll() is None:
-            kill_group(proc)
-            proc.wait()
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
