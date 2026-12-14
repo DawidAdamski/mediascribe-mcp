@@ -457,6 +457,45 @@ async def test_playlist_limit_capped(client: Client[Any], yt: FakeYT) -> None:
     assert yt.playlist_calls[-1] == 25
 
 
+async def test_bare_video_id_is_accepted(client: Client[Any]) -> None:
+    data = (await client.call_tool("video_info", {"url": VID})).structured_content
+    assert data is not None and data["video_id"] == VID
+    data = (await client.call_tool("get_transcript", {"url": f" {VID} "})).structured_content
+    assert data is not None and data["video_id"] == VID
+    started = (await client.call_tool("start_job", {"kind": "transcript", "url": VID})).data
+    assert (await poll(client, started.job_id))["status"] == "done"
+    with pytest.raises(ToolError, match="invalid_url"):
+        await client.call_tool("playlist_info", {"url": VID})
+
+
+async def test_playlist_index_reports_videos_left_out(client: Client[Any], yt: FakeYT) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 60) for i in range(60)]
+    data = (await client.call_tool("transcribe_playlist", {"url": PL_URL})).structured_content
+    assert data is not None
+    assert len(data["items"]) == 25 and data["total"] == 60 and data["skipped"] == 35
+    assert "35 more videos" in data["note"] and "up to 100" in data["note"]
+
+    args = {"kind": "playlist", "url": PL_URL, "limit": 50}
+    started = (await client.call_tool("start_job", args)).data
+    index = (await poll(client, started.job_id))["playlist"]
+    assert index["skipped"] == 10 and "limit 50" in index["note"]
+
+    data = (
+        await client.call_tool("transcribe_playlist", {"url": PL_URL, "limit": 60})
+    ).structured_content
+    assert data is not None
+    assert data["skipped"] == 0 and data["note"] is None
+
+
+async def test_playlist_note_at_the_maximum(client: Client[Any], yt: FakeYT) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 60) for i in range(150)]
+    data = (
+        await client.call_tool("playlist_info", {"url": PL_URL, "limit": 1000})
+    ).structured_content
+    assert data is not None
+    assert "maximum" in data["note"] and "higher limit" not in data["note"]
+
+
 async def test_playlist_info_from_watch_url_with_list(client: Client[Any], yt: FakeYT) -> None:
     yt.playlist_entries = [PlaylistEntry(vid(0), "T", 61)]
     data = (

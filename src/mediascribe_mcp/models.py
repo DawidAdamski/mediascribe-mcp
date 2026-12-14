@@ -90,9 +90,13 @@ class PlaylistItem(_Model):
 class PlaylistIndex(_Model):
     playlist_id: str
     title: str | None
+    # Videos in the playlist and how many the limit left out; None when unknown.
+    total: int | None = None
+    skipped: int | None = None
     done: int
     errors: int
     items: list[PlaylistItem]
+    note: str | None = None
     content_origin: ORIGIN = UNTRUSTED
 
 
