@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,7 @@ class FakeYT:
         self.meta_error: Exception | None = None
         self.playlist_entries: list[PlaylistEntry] = []
         self.playlist_calls: list[int] = []
+        self.playlist_starts: list[int] = []
         self.caption_calls = 0
         self.lock = threading.Lock()
 
@@ -79,9 +81,15 @@ class FakeYT:
         segs = [Segment(float(i), line) for i, line in enumerate(text.split("\n"))]
         return CaptionResult(segs, "en", "youtube-captions-manual")
 
-    def playlist(self, ref: Any, limit: int) -> PlaylistMeta:
+    def playlist(self, ref: Any, limit: int, start: int = 1) -> PlaylistMeta:
         self.playlist_calls.append(limit)
-        entries = self.playlist_entries[:limit]
+        self.playlist_starts.append(start)
+        entries = [
+            replace(e, position=i)
+            for i, e in enumerate(self.playlist_entries, start=1)
+            if start <= i < start + limit
+        ]
+        left = max(len(self.playlist_entries) - (start - 1) - len(entries), 0)
         return PlaylistMeta(
             playlist_id=ref.playlist_id,
             title="A playlist",
@@ -89,7 +97,8 @@ class FakeYT:
             total=len(self.playlist_entries),
             entries=entries,
             rejected=0,
-            skipped=len(self.playlist_entries) - len(entries),
+            skipped=left,
+            next_start=start + len(entries) if left and entries else None,
         )
 
     def download_audio(self, ref: Any, dest_dir: Path, max_duration_s: int) -> Path:
@@ -487,13 +496,63 @@ async def test_playlist_index_reports_videos_left_out(client: Client[Any], yt: F
     assert data["skipped"] == 0 and data["note"] is None
 
 
+async def test_playlist_pages_cover_everything_once(client: Client[Any], yt: FakeYT) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 60) for i in range(250)]
+    seen: list[tuple[int, str]] = []
+    start: int | None = 1
+    while start is not None:
+        data = (
+            await client.call_tool("playlist_info", {"url": PL_URL, "limit": 100, "start": start})
+        ).structured_content
+        assert data is not None
+        seen += [(v["index"], v["video_id"]) for v in data["videos"]]
+        start = data["next_start"]
+    assert yt.playlist_starts == [1, 101, 201]
+    assert seen == [(i + 1, vid(i)) for i in range(250)]
+    assert data["skipped"] == 0 and data["note"] is None
+
+
+async def test_transcribe_playlist_next_page(client: Client[Any], yt: FakeYT) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 60) for i in range(10)]
+    args = {"url": PL_URL, "limit": 4, "start": 5}
+    data = (await client.call_tool("transcribe_playlist", args)).structured_content
+    assert data is not None
+    assert [i["index"] for i in data["items"]] == [5, 6, 7, 8]
+    assert data["done"] == 4 and data["skipped"] == 2 and data["next_start"] == 9
+    assert "start=9" in data["note"]
+
+    started = (
+        await client.call_tool(
+            "start_job", {"kind": "playlist", "url": PL_URL, "limit": 4, "start": 9}
+        )
+    ).data
+    index = (await poll(client, started.job_id))["playlist"]
+    assert [i["index"] for i in index["items"]] == [9, 10]
+    assert index["next_start"] is None and index["note"] is None
+
+
+async def test_playlist_start_past_the_end(client: Client[Any], yt: FakeYT) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(0), "T", 60)]
+    data = (await client.call_tool("playlist_info", {"url": PL_URL, "start": 7})).structured_content
+    assert data is not None
+    assert data["videos"] == [] and data["next_start"] is None
+    assert "position 7" in data["note"]
+
+
+@pytest.mark.parametrize("start", [0, -1, 20_001])
+async def test_playlist_start_bounds(client: Client[Any], yt: FakeYT, start: int) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool("playlist_info", {"url": PL_URL, "start": start})
+    assert yt.playlist_calls == []
+
+
 async def test_playlist_note_at_the_maximum(client: Client[Any], yt: FakeYT) -> None:
     yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 60) for i in range(150)]
     data = (
         await client.call_tool("playlist_info", {"url": PL_URL, "limit": 1000})
     ).structured_content
     assert data is not None
-    assert "maximum" in data["note"] and "higher limit" not in data["note"]
+    assert "start=101" in data["note"] and "higher limit" not in data["note"]
 
 
 async def test_playlist_info_from_watch_url_with_list(client: Client[Any], yt: FakeYT) -> None:

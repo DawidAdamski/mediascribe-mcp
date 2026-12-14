@@ -25,7 +25,7 @@ SKILLS_DIR = Path(str(files("mediascribe_mcp") / "skills"))
 # Standalone backticked identifiers that are tool parameters (e.g. "a higher `limit`").
 # Arguments inside a call such as `get_transcript(url=..., offset=...)` are checked
 # against that tool's own input schema instead (test_call_arguments_exist).
-PARAMS = {"limit", "lang", "model"}
+PARAMS = {"limit", "lang", "model", "start"}
 CALL_RE = re.compile(r"\b([a-z_]+)\(([^()]*)\)")
 
 # Fields the brief names explicitly, with the model each belongs to.
@@ -36,7 +36,8 @@ FIELD_MODELS: dict[str, tuple[type[BaseModel], ...]] = {
     "recommended_mode": (models.VideoInfoResult,),
     "has_more": (models.TranscriptPage,),
     "next_offset": (models.TranscriptPage,),
-    "skipped": (models.PlaylistInfoResult,),
+    "skipped": (models.PlaylistInfoResult, models.PlaylistIndex),
+    "next_start": (models.PlaylistInfoResult, models.PlaylistIndex),
     "rejected": (models.PlaylistInfoResult,),
     "error_code": (models.PlaylistItem, models.JobStatusResult),
     "saved": (models.NoteResult,),
