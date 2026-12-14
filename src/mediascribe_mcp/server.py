@@ -93,7 +93,33 @@ WORK_DIR_MARGIN_MIN = 60
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
 # Shared parameter types (validated by pydantic before a tool runs).
-Url = Annotated[str, Field(max_length=2048, description="YouTube video or playlist URL")]
+VideoUrl = Annotated[
+    str,
+    Field(
+        max_length=2048,
+        description=(
+            "One YouTube video: its URL or 11-character id; not a playlist. With "
+            "watch?v=...&list=... only the video is used."
+        ),
+    ),
+]
+PlaylistUrl = Annotated[
+    str,
+    Field(
+        max_length=2048,
+        description=(
+            "YouTube playlist URL: playlist?list=..., or watch?v=...&list=... (the list is "
+            "used). Channel, search and private (Watch later, Liked) pages are refused."
+        ),
+    ),
+]
+JobUrl = Annotated[
+    str,
+    Field(
+        max_length=2048,
+        description="A video URL or id for kind='transcript', a playlist URL for kind='playlist'",
+    ),
+]
 Lang = Annotated[
     str,
     Field(
@@ -102,8 +128,31 @@ Lang = Annotated[
     ),
 ]
 Offset = Annotated[int, Field(ge=0, description="Character offset of the page (next_offset)")]
-Limit = Annotated[int, Field(ge=0, description="Max videos; 0 = server default")]
-ModeArg = Literal["auto", "captions", "whisper"]
+Timestamps = Annotated[bool, Field(description="Start each line with its time, e.g. [1:23]")]
+_MODES = (
+    "'auto' = captions, Whisper only if there are none; 'captions' = never run Whisper, fail "
+    "if there are no captions; 'whisper' = transcribe the audio even if captions exist (slow)"
+)
+ModeValue = Literal["auto", "captions", "whisper"]
+ModeArg = Annotated[ModeValue, Field(description=_MODES)]
+PlaylistModeArg = Annotated[
+    ModeValue,
+    Field(
+        description=(
+            "Keep 'captions' unless the user accepts slow Whisper runs for videos without "
+            "captions ('auto') or for every video ('whisper')"
+        )
+    ),
+]
+JobModeArg = Annotated[
+    ModeValue | None,
+    Field(
+        description=(
+            "As in get_transcript or transcribe_playlist; omit for their defaults: 'auto' for "
+            "a transcript, 'captions' for a playlist"
+        )
+    ),
+]
 ModelArg = Annotated[
     Annotated[str, Field(pattern=MODEL_NAME_PATTERN, max_length=200)] | None,
     Field(
@@ -346,14 +395,27 @@ class _Playlists:
             internal = InternalError()
             item.error, item.error_code = str(internal), internal.code
 
-    @staticmethod
-    def index(pm: PlaylistMeta, items: list[PlaylistItem]) -> PlaylistIndex:
+    def left_out(self, pm: PlaylistMeta, limit: int) -> list[str]:
+        """What the result does not cover, in words a model can pass on to the user."""
+        notes = []
+        if pm.skipped:
+            eff, top = self.effective_limit(limit), self._settings.playlist_max
+            more = "this server's maximum" if eff >= top else f"pass a higher limit, up to {top}"
+            notes.append(f"{pm.skipped} more videos were left out (limit {eff}; {more}).")
+        if pm.rejected:
+            notes.append(f"{pm.rejected} entries were unavailable or invalid.")
+        return notes
+
+    def index(self, pm: PlaylistMeta, items: list[PlaylistItem], limit: int) -> PlaylistIndex:
         return PlaylistIndex(
             playlist_id=pm.playlist_id,
             title=pm.title,
+            total=pm.total,
+            skipped=pm.skipped,
             done=sum(1 for i in items if i.status == "done"),
             errors=sum(1 for i in items if i.status == "error"),
             items=items,
+            note=" ".join(self.left_out(pm, limit)) or None,
         )
 
     def run_blocking(
@@ -363,6 +425,7 @@ class _Playlists:
         lang: str,
         progress: ProgressFn,
         model: str | None = None,
+        limit: int = 0,
     ) -> PlaylistIndex:
         """Coordinator body for ``start_job`` (runs in its own thread, outside the pool)."""
         items = self.pending(pm)
@@ -375,7 +438,7 @@ class _Playlists:
             except Exception as exc:
                 outcome = exc
             self.finish(item, outcome)
-        return self.index(pm, items)
+        return self.index(pm, items, limit)
 
     async def run_async(
         self,
@@ -384,6 +447,7 @@ class _Playlists:
         lang: str,
         progress: Progress,
         model: str | None = None,
+        limit: int = 0,
     ) -> PlaylistIndex:
         items = self.pending(pm)
         for item, entry in zip(items, pm.entries, strict=True):
@@ -398,7 +462,7 @@ class _Playlists:
             except Exception as exc:
                 outcome = exc
             self.finish(item, outcome)
-        return self.index(pm, items)
+        return self.index(pm, items, limit)
 
 
 async def _await_transcript(start: Callable[[], "Future[Transcript]"]) -> Transcript:
@@ -491,6 +555,15 @@ def build_server(
     service = TranscriptService(settings, client, cache, backend, queue)
     playlists = _Playlists(settings, client, service)
     http = settings.transport == "http"
+    limit_text = (
+        "How many videos to take, counted from the start of the playlist; 0 = the server "
+        f"default ({playlists.effective_limit(0)}). Higher values than {settings.playlist_max} "
+        f"are lowered to {settings.playlist_max}."
+    )
+    Limit = Annotated[int, Field(ge=0, description=limit_text)]  # noqa: N806 - a type
+    JobLimit = Annotated[  # noqa: N806 - a type
+        int, Field(ge=0, description=f"Only for kind='playlist'. {limit_text}")
+    ]
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
@@ -554,15 +627,18 @@ def build_server(
 
     @tool(
         description=_describe(
-            "Video metadata: title, channel, duration, available caption languages, whether "
-            "the transcript is cached and which mode to use (recommended_mode)."
+            "Metadata of one YouTube video, without what is said in it: title, channel, "
+            "duration, description, caption languages, whether a transcript is cached and "
+            "recommended_mode ('unavailable' = cannot be transcribed). Not a required first "
+            "step: for the content call get_transcript directly. For a playlist use "
+            "playlist_info."
         ),
         annotations=_annotations(
             read_only=True, open_world=True, idempotent=True, title="Video info"
         ),
     )
-    def video_info(url: Url) -> VideoInfoResult:
-        ref = _video(url)
+    def video_info(url: VideoUrl) -> VideoInfoResult:
+        ref = _video_item(url)
         meta, _ = client.video_meta(ref)
         cached = service.peek(ref, "auto", "auto") is not None
         live = is_live(meta)
@@ -595,25 +671,27 @@ def build_server(
     @tool(
         task=True,
         description=_describe(
-            "Transcript of one video, paginated: captions first, Whisper as a fallback "
-            "(mode='auto'). If has_more is true, call again with offset=next_offset. "
-            "Whisper can take minutes; clients without background tasks should use start_job. "
-            "model picks one of the server's allowed Whisper models."
+            "Get what is said in one YouTube video as text: the tool for summaries and "
+            "questions about its content. Captions take seconds; without captions Whisper "
+            "runs for minutes, so if a long call may time out use start_job instead. "
+            "Paginated: while has_more is true, call again with offset=next_offset, otherwise "
+            "you have only part of the text. The transcript is cached, so repeated calls are "
+            "cheap. For several videos of a playlist call transcribe_playlist first."
         ),
         annotations=_annotations(
             read_only=False, open_world=True, idempotent=True, title="Get transcript"
         ),
     )
     async def get_transcript(
-        url: Url,
+        url: VideoUrl,
         mode: ModeArg = "auto",
         lang: Lang = "auto",
-        timestamps: bool = False,
+        timestamps: Timestamps = False,
         offset: Offset = 0,
         model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
     ) -> TranscriptPage:
-        ref = _video(url)
+        ref = _video_item(url)
         lang = lang.lower()
         model = service.check_model(model)
         cached = await anyio.to_thread.run_sync(lambda: service.peek(ref, mode, lang, model))
@@ -623,17 +701,19 @@ def build_server(
 
     @tool(
         description=_describe(
-            "List the videos of a playlist with their durations, the total duration and how "
-            "many videos were left out by the limit (skipped) or rejected."
+            "List the videos of a YouTube playlist (ids, titles, durations, total duration) "
+            "without fetching any transcript. Use it to see what a playlist holds and how "
+            "long it is before transcribe_playlist; for one video use video_info. It lists "
+            "from the start and has no offset, so videos beyond the limit cannot be listed: "
+            "check skipped and note before saying that the list is complete."
         ),
         annotations=_annotations(
             read_only=True, open_world=True, idempotent=True, title="Playlist info"
         ),
     )
-    def playlist_info(url: Url, limit: Limit = 0) -> PlaylistInfoResult:
+    def playlist_info(url: PlaylistUrl, limit: Limit = 0) -> PlaylistInfoResult:
         ref = _playlist(url)
-        eff = playlists.effective_limit(limit)
-        pm = client.playlist(ref, eff)
+        pm = client.playlist(ref, playlists.effective_limit(limit))
         videos = [
             PlaylistVideo(
                 index=i,
@@ -644,11 +724,7 @@ def build_server(
             )
             for i, e in enumerate(pm.entries, start=1)
         ]
-        notes = []
-        if pm.skipped:
-            notes.append(f"{pm.skipped} more videos are not listed (limit {eff}).")
-        if pm.rejected:
-            notes.append(f"{pm.rejected} entries were unavailable or invalid.")
+        notes = playlists.left_out(pm, limit)
         if any(e.duration_s is None for e in pm.entries):
             notes.append("Some durations are unknown; total_duration counts only known ones.")
         total_s = _entries_duration(pm.entries)
@@ -669,18 +745,21 @@ def build_server(
     @tool(
         task=True,
         description=_describe(
-            "Fetch the transcripts of a playlist's videos into the cache, one by one; returns "
-            "an index without the text (read each with get_transcript). Captions only by "
-            "default; mode='auto' or 'whisper' is checked against the server's Whisper time "
-            "budget before starting. A failing video does not stop the rest."
+            "Fetch the transcripts of a YouTube playlist's videos into the server's cache, one "
+            "by one. Returns an index with a status per video, not the text: then read each "
+            "video with get_transcript. Use it before summarising or comparing a playlist; to "
+            "only list the videos use playlist_info. Blocks until all are done; if a long call "
+            "may time out use start_job. Videos beyond the limit are left out: check skipped "
+            "and note. A failing video does not stop the rest. mode='auto' or 'whisper' is "
+            "refused at once when the videos exceed the server's Whisper time budget."
         ),
         annotations=_annotations(
             read_only=False, open_world=True, idempotent=True, title="Transcribe playlist"
         ),
     )
     async def transcribe_playlist(
-        url: Url,
-        mode: ModeArg = "captions",
+        url: PlaylistUrl,
+        mode: PlaylistModeArg = "captions",
         lang: Lang = "auto",
         limit: Limit = 0,
         model: ModelArg = None,
@@ -692,30 +771,36 @@ def build_server(
         # Shares the max_active_jobs cap with start_job coordinators.
         with jobs.reserve():
             pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit))
-            return await playlists.run_async(pm, mode, lang, progress, model)
+            return await playlists.run_async(pm, mode, lang, progress, model, limit)
 
     @tool(
         description=(
-            "Start a background job (for clients without background tasks): kind='transcript' "
-            "for one video, kind='playlist' to cache a playlist (captions only unless mode is "
-            "given). Returns a job_id; poll it with job_status."
+            "Run the work of get_transcript (kind='transcript') or transcribe_playlist "
+            "(kind='playlist') in the background and return a job_id at once; then poll "
+            "job_status for progress and the result. Use it when a blocking call may time out: "
+            "a video that needs Whisper, or a playlist with many videos. Not needed for one "
+            "video with captions: get_transcript answers in seconds. Every call starts a new "
+            "job. Jobs are lost when the server restarts; finished transcripts stay cached."
         ),
         annotations=_annotations(
             read_only=False, open_world=True, idempotent=False, title="Start job"
         ),
     )
     def start_job(
-        kind: Literal["transcript", "playlist"],
-        url: Url,
-        mode: ModeArg | None = None,
+        kind: Annotated[
+            Literal["transcript", "playlist"],
+            Field(description="'transcript' = one video, 'playlist' = all videos of a playlist"),
+        ],
+        url: JobUrl,
+        mode: JobModeArg = None,
         lang: Lang = "auto",
-        limit: Limit = 0,
+        limit: JobLimit = 0,
         model: ModelArg = None,
     ) -> JobStarted:
         lang = lang.lower()
         model = service.check_model(model)
         if kind == "transcript":
-            ref = _video(url)
+            ref = _video_item(url)
             vmode: Mode = mode or "auto"
 
             def transcript_job(progress: ProgressFn) -> dict[str, Any]:
@@ -735,23 +820,27 @@ def build_server(
             pm = playlists.plan(pref, pmode, limit)
 
             def playlist_job(progress: ProgressFn) -> dict[str, Any]:
-                return playlists.run_blocking(pm, pmode, lang, progress, model).model_dump()
+                return playlists.run_blocking(pm, pmode, lang, progress, model, limit).model_dump()
 
             job_id = jobs.start("playlist", playlist_job)
         return JobStarted(job_id=job_id, hint=JOB_HINT)
 
     @tool(
         description=_describe(
-            "Status of a start_job job. When a transcript job is done, returns its first page "
-            "(use offset=next_offset for more); a playlist job returns the index."
+            "Progress or result of a job started with start_job. "
+            "Poll every 10-30 s while status is 'running'. A finished transcript job returns "
+            "the first page of the text (while has_more is true, call again with "
+            "offset=next_offset); a finished playlist job returns the index without text, so "
+            "read each video with get_transcript. status='unknown' = wrong id or the server "
+            "restarted: start the job again."
         ),
         annotations=_annotations(
             read_only=True, open_world=False, idempotent=True, title="Job status"
         ),
     )
     def job_status(
-        job_id: Annotated[str, Field(max_length=64)],
-        timestamps: bool = False,
+        job_id: Annotated[str, Field(max_length=64, description="The job_id from start_job")],
+        timestamps: Timestamps = False,
         offset: Offset = 0,
     ) -> JobStatusResult:
         state = jobs.status(job_id)
@@ -786,25 +875,66 @@ def build_server(
 
     @tool(
         description=_describe(
-            "Build a Markdown note from cached transcripts (fetch them first with "
-            "get_transcript) plus your summary. With a notes folder configured the note is "
-            "saved there and a preview returned; otherwise the note is returned as content "
-            "and the transcripts as transcript:// resources. Each item of urls is a video "
-            "URL or an 11-character video id. Pass the lang you used for get_transcript "
-            "('auto' = the best cached transcript of each video)."
+            "Write one Markdown note from your summary and cached transcripts, when the user "
+            "wants a note or a file. It does not summarise and fetches nothing: call "
+            "get_transcript or transcribe_playlist first, otherwise it fails with "
+            "[not_cached]. For a note per video call it once per video. With a notes folder "
+            "on the server the file is saved there (saved=true, path); it never changes an "
+            "existing note, a repeated call adds another file. Without a folder nothing is "
+            "saved (saved=false): write content to a file yourself."
         ),
         annotations=_annotations(
             read_only=False, open_world=False, idempotent=False, title="Export note"
         ),
     )
     def export_note(
-        urls: Annotated[list[str], Field(min_length=1, max_length=settings.playlist_max)],
-        summary: Annotated[str, Field(max_length=100_000)] = "",
-        title: Annotated[str, Field(max_length=200)] = "",
-        tags: Annotated[list[Tag] | None, Field(max_length=20)] = None,
-        include_transcript: bool = True,
-        timestamps: bool = True,
-        lang: Lang = "auto",
+        urls: Annotated[
+            list[str],
+            Field(
+                min_length=1,
+                max_length=settings.playlist_max,
+                description="The videos of this note: YouTube video URLs or 11-character "
+                "video ids; no playlist URLs",
+            ),
+        ],
+        summary: Annotated[
+            str,
+            Field(
+                max_length=100_000,
+                description="Your finished text (Markdown) for the Summary section",
+            ),
+        ] = "",
+        title: Annotated[
+            str,
+            Field(
+                max_length=200,
+                description="Note title, also used for the file name. Required with more than "
+                "one video; for one video the default is the video title.",
+            ),
+        ] = "",
+        tags: Annotated[
+            list[Tag] | None,
+            Field(
+                max_length=20,
+                description="Frontmatter tags without '#': letters, digits, _, - and / only, "
+                "no spaces. Omit for the server's default tags.",
+            ),
+        ] = None,
+        include_transcript: Annotated[
+            bool,
+            Field(
+                description="Append the full transcripts below the summary (only when the "
+                "server saves the note; otherwise they are returned as resource links)"
+            ),
+        ] = True,
+        timestamps: Timestamps = True,
+        lang: Annotated[
+            Lang,
+            Field(
+                description="The lang you used to fetch the transcripts; 'auto' = the best "
+                "cached transcript of each video"
+            ),
+        ] = "auto",
     ) -> NoteResult:
         transcripts = []
         for item in urls:
@@ -843,18 +973,22 @@ def build_server(
         @tool(
             task=True,
             description=_describe(
-                "Transcribe a local audio or video file with Whisper (only files inside the "
-                "configured media folders). Paginated like get_transcript; model picks one "
-                "of the server's allowed Whisper models."
+                "Transcribe one audio or video file on this computer with Whisper; takes "
+                "minutes. Only files inside the media folders set on the server are accepted. "
+                "For YouTube links use get_transcript. Paginated: while has_more is true, call "
+                "again with the same path and offset=next_offset (cached, so cheap). "
+                "export_note cannot use the result: write such a note yourself."
             ),
             annotations=_annotations(
                 read_only=False, open_world=False, idempotent=True, title="Transcribe file"
             ),
         )
         async def transcribe_file(
-            path: Annotated[str, Field(max_length=4096)],
+            path: Annotated[
+                str, Field(max_length=4096, description="Absolute path of the media file")
+            ],
             lang: Lang = "auto",
-            timestamps: bool = False,
+            timestamps: Timestamps = False,
             offset: Offset = 0,
             model: ModelArg = None,
             progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
@@ -866,8 +1000,10 @@ def build_server(
 
     @tool(
         description=(
-            "Server version, Whisper backend and the models a request may choose "
-            "(whisper_models, default first), limits and cache size."
+            "Settings and limits of this server: Whisper backend, the values allowed for the "
+            "model argument (whisper_models, default first), duration and playlist limits, "
+            "whether notes are saved to a folder, cache size. Not needed before normal calls; "
+            "it does not test access to YouTube."
         ),
         annotations=_annotations(
             read_only=True, open_world=False, idempotent=True, title="Server status"

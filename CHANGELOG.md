@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Tool definitions rewritten for models: every parameter is described, `url` says which
+  kind of link each tool takes, `limit` shows the server's configured default and maximum,
+  and each tool says what it does not do and which tool to use instead.
+- `transcribe_playlist` and playlist jobs report `total`, `skipped` and a `note` when the
+  limit leaves videos out (before, the index gave no sign of it); the `playlist_info`
+  note says whether a higher `limit` can help.
+- `video_info`, `get_transcript` and `start_job` accept a bare 11-character video id.
+- Channel page URLs are still refused, but the error says how to reach the channel's
+  uploads playlist, with the exact URL for `/channel/UC...` links.
 - `MEDIASCRIBE_YTDLP_COOKIES_FROM_BROWSER`: read YouTube cookies from a local
   browser profile (yt-dlp `--cookies-from-browser` syntax). Local stdio only;
   refused over HTTP, in a container and together with `MEDIASCRIBE_YTDLP_COOKIES_FILE`.

@@ -10,6 +10,8 @@ from mediascribe_mcp.errors import InvalidUrlError
 VIDEO_ID_PATTERN = r"[A-Za-z0-9_-]{11}"
 VIDEO_ID_RE = re.compile(rf"^{VIDEO_ID_PATTERN}$")
 _PLAYLIST_ID_RE = re.compile(r"^(PL|OL|UU|FL)[A-Za-z0-9_-]{10,62}$")
+_CHANNEL_PATH_RE = re.compile(r"^/(?:@[^/]+|(?:channel|c|user)/([^/]+))(?:/|$)")
+_CHANNEL_ID_RE = re.compile(r"^UC([A-Za-z0-9_-]{22})$")
 _PATH_ID_RE = re.compile(r"^/(shorts|live|embed)/([^/]+)/?$")
 
 _HOSTS = frozenset(
@@ -62,6 +64,20 @@ def _video(video_id: str | None, list_id: str | None, raw: str) -> YouTubeRef:
     return YouTubeRef("video", video_id, playlist)
 
 
+def _channel_error(name: str | None) -> InvalidUrlError:
+    """A channel page is refused, but the message says how to get its videos."""
+    m = _CHANNEL_ID_RE.fullmatch(name or "")
+    if m:
+        return InvalidUrlError(
+            "Channel pages are not supported. All uploads of this channel are the playlist "
+            f"https://www.youtube.com/playlist?list=UU{m.group(1)}"
+        )
+    return InvalidUrlError(
+        "Channel pages are not supported; use a video or playlist URL. All uploads of a "
+        "channel are a playlist too: playlist?list=UU... (the channel id with UC changed to UU)"
+    )
+
+
 def parse_youtube_url(raw: str) -> YouTubeRef:
     text = raw.strip()
     if not text:
@@ -99,4 +115,6 @@ def parse_youtube_url(raw: str) -> YouTubeRef:
         if list_id is None or not _PLAYLIST_ID_RE.fullmatch(list_id):
             raise InvalidUrlError(f"Unsupported playlist id in URL: {_short(raw)!r}")
         return YouTubeRef("playlist", None, list_id)
+    if m := _CHANNEL_PATH_RE.match(path):
+        raise _channel_error(m.group(1))
     raise InvalidUrlError(f"Unsupported YouTube URL: {_short(raw)!r}")
