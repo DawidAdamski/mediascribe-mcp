@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Playlist paging: `playlist_info`, `transcribe_playlist` and `start_job` take `start`
+  (1-based position of the first video) and return `next_start`, so playlists longer than
+  `MEDIASCRIBE_PLAYLIST_MAX` can be covered in several calls. `skipped` now counts only
+  the videos after the returned page, and `index` is the position in the playlist.
 - Tool definitions rewritten for models: every parameter is described, `url` says which
   kind of link each tool takes, `limit` shows the server's configured default and maximum,
   and each tool says what it does not do and which tool to use instead.

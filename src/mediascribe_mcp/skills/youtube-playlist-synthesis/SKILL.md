@@ -31,8 +31,9 @@ example for a private playlist) goes to the user as is, with its hint.
 Call `playlist_info(url=...)` and tell the user in one sentence how many videos
 there are and their total duration.
 
-- `skipped` above 0 -> say plainly that only part of the playlist is listed (the
-  server's limit) and offer a higher `limit`. Never pretend you covered all of it.
+- `next_start` not null -> say plainly that only part of the playlist is listed and
+  how many videos are left (`skipped`). Offer a higher `limit`, or further pages with
+  `playlist_info(url=..., start=...)`. Never pretend you covered all of it.
 - `rejected` above 0 -> say how many entries were unavailable or invalid.
 - More than 15 videos or more than 5 hours in total -> ask before starting.
 
@@ -41,7 +42,8 @@ there are and their total duration.
 Call `transcribe_playlist(url=...)`: captions only by default. If the user accepted
 a higher limit in stage 1, pass it explicitly: `transcribe_playlist(url=..., limit=...)`
 (or `start_job(kind="playlist", url=..., limit=...)`); without it the server falls
-back to its default limit and skips the same videos again. Clients without
+back to its default limit and leaves the same videos out. For further pages call it
+again with `start` set to the `next_start` of the previous result. Clients without
 background tasks use `start_job(kind="playlist", url=...)` and poll
 `job_status(job_id=...)` about every 20 s, with one short progress line each time.
 The result is an index of `items` without the text.

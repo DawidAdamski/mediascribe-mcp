@@ -69,6 +69,8 @@ class PlaylistInfoResult(_Model):
     returned: int
     skipped: int | None
     rejected: int
+    # Pass as `start` to get the next page; None at the end of the playlist.
+    next_start: int | None
     total_duration: str
     total_duration_s: int
     videos: list[PlaylistVideo]
@@ -93,6 +95,7 @@ class PlaylistIndex(_Model):
     # Videos in the playlist and how many the limit left out; None when unknown.
     total: int | None = None
     skipped: int | None = None
+    next_start: int | None = None
     done: int
     errors: int
     items: list[PlaylistItem]

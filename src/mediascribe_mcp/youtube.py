@@ -67,6 +67,7 @@ class PlaylistEntry:
     video_id: str
     title: str | None
     duration_s: int | None
+    position: int = 0  # 1-based place in the playlist
 
 
 @dataclass
@@ -77,7 +78,9 @@ class PlaylistMeta:
     total: int | None
     entries: list[PlaylistEntry]
     rejected: int
-    skipped: int | None = None
+    skipped: int | None = None  # videos after this page; None when the total is unknown
+    next_start: int | None = None  # position to continue from; None at the end
+    hidden: int = 0  # counted in total but never returned by YouTube
 
 
 def is_live(meta: VideoMeta) -> bool:
@@ -275,10 +278,12 @@ class YouTubeClient:
                     )
         return None
 
-    def playlist(self, ref: YouTubeRef, limit: int) -> PlaylistMeta:
+    def playlist(self, ref: YouTubeRef, limit: int, start: int = 1) -> PlaylistMeta:
+        """One page: up to ``limit`` videos from the 1-based position ``start``."""
         if ref.kind != "playlist" or ref.playlist_id is None or ref.playlist_url is None:
             raise InvalidUrlError("A playlist URL is required")
-        extra = {"extract_flat": "in_playlist", "playlistend": limit, "noplaylist": False}
+        extra = {"extract_flat": "in_playlist", "noplaylist": False}
+        extra |= {"playliststart": start, "playlistend": start + limit - 1}
         try:
             with self._opts(extra) as opts, self._factory(opts) as ydl:
                 info = ydl.extract_info(ref.playlist_url, download=False)
@@ -288,7 +293,9 @@ class YouTubeClient:
             raise NotAvailableError(_GENERIC_FAILURE)
         entries: list[PlaylistEntry] = []
         rejected = 0
-        for item in info.get("entries") or []:
+        returned = 0
+        for position, item in enumerate(info.get("entries") or [], start=start):
+            returned += 1
             if not isinstance(item, dict):
                 rejected += 1
                 continue
@@ -299,11 +306,19 @@ class YouTubeClient:
                 continue
             entries.append(
                 PlaylistEntry(
-                    vid, _str_or_none(item.get("title")), _int_or_none(item.get("duration"))
+                    vid,
+                    _str_or_none(item.get("title")),
+                    _int_or_none(item.get("duration")),
+                    position,
                 )
             )
         total = _int_or_none(info.get("playlist_count"))
-        skipped = None if total is None else max(total - len(entries) - rejected, 0)
+        after = start + returned  # position right behind this page
+        missing = None if total is None else max(total - after + 1, 0)
+        # A short page is the end even when the total says more (YouTube counts videos
+        # it does not return), so paging by next_start always terminates.
+        full = returned >= limit
+        next_start = after if full and missing != 0 else None
         return PlaylistMeta(
             playlist_id=ref.playlist_id,
             title=_str_or_none(info.get("title")),
@@ -311,7 +326,9 @@ class YouTubeClient:
             total=total,
             entries=entries,
             rejected=rejected,
-            skipped=skipped,
+            skipped=missing if missing is None or full else 0,
+            next_start=next_start,
+            hidden=0 if full else missing or 0,
         )
 
     def download_audio(self, ref: YouTubeRef, dest_dir: Path, max_duration_s: int) -> Path:

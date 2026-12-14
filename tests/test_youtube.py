@@ -173,7 +173,46 @@ def test_playlist_rejects_bad_entries() -> None:
 def test_playlist_skipped_known_total() -> None:
     fake = Fake({"entries": [{"id": VID}], "playlist_count": 5})
     ref = parse_youtube_url("https://www.youtube.com/playlist?list=PLabcdefghijkl")
-    assert client(fake).playlist(ref, 1).skipped == 4
+    pm = client(fake).playlist(ref, 1)
+    assert pm.skipped == 4 and pm.next_start == 2 and pm.hidden == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "returned", "total", "next_start", "skipped", "hidden"),
+    [
+        (1, 2, 5, 3, 3, 0),  # a full page with more behind it
+        (3, 2, 5, 5, 1, 0),
+        (4, 2, 5, None, 0, 0),  # a full page that ends exactly at the end
+        (5, 1, 5, None, 0, 0),  # a short last page
+        (9, 0, 5, None, 0, 0),  # past the end
+        (1, 1, 5, None, 0, 4),  # short although the total says more: never loop on it
+        (1, 0, 5, None, 0, 5),
+        (1, 2, None, 3, None, 0),  # unknown total: a full page may have a successor
+        (3, 1, None, None, None, 0),
+    ],
+)
+def test_playlist_pages(
+    start: int,
+    returned: int,
+    total: int | None,
+    next_start: int | None,
+    skipped: int | None,
+    hidden: int,
+) -> None:
+    fake = Fake({"entries": [{"id": VID}] * returned, "playlist_count": total})
+    ref = parse_youtube_url("https://www.youtube.com/playlist?list=PLabcdefghijkl")
+    pm = client(fake).playlist(ref, 2, start)
+    assert fake.opts[0]["playliststart"] == start
+    assert fake.opts[0]["playlistend"] == start + 1
+    assert (pm.next_start, pm.skipped, pm.hidden) == (next_start, skipped, hidden)
+
+
+def test_playlist_positions_count_rejected_entries() -> None:
+    fake = Fake({"entries": [{"id": "bad"}, {"id": VID}, None, {"id": VID}], "playlist_count": 99})
+    ref = parse_youtube_url("https://www.youtube.com/playlist?list=PLabcdefghijkl")
+    pm = client(fake).playlist(ref, 4, 11)
+    assert [e.position for e in pm.entries] == [12, 14]
+    assert pm.rejected == 2 and pm.next_start == 15
 
 
 def test_live_status() -> None:

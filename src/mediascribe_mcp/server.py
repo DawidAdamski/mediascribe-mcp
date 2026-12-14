@@ -133,6 +133,16 @@ _MODES = (
     "'auto' = captions, Whisper only if there are none; 'captions' = never run Whisper, fail "
     "if there are no captions; 'whisper' = transcribe the audio even if captions exist (slow)"
 )
+# YouTube returns a playlist 100 videos per request, in order, so a late start is slow.
+MAX_PLAYLIST_START = 20_000
+_START = (
+    "Position of the first video to take, 1 = the first one. To continue a longer playlist "
+    "pass next_start from the previous result"
+)
+StartArg = Annotated[int, Field(ge=1, le=MAX_PLAYLIST_START, description=_START)]
+JobStartArg = Annotated[
+    int, Field(ge=1, le=MAX_PLAYLIST_START, description=f"Only for kind='playlist'. {_START}")
+]
 ModeValue = Literal["auto", "captions", "whisper"]
 ModeArg = Annotated[ModeValue, Field(description=_MODES)]
 PlaylistModeArg = Annotated[
@@ -357,9 +367,9 @@ class _Playlists:
     def effective_limit(self, limit: int) -> int:
         return min(limit or self._settings.playlist_limit, self._settings.playlist_max)
 
-    def plan(self, ref: YouTubeRef, mode: Mode, limit: int) -> PlaylistMeta:
+    def plan(self, ref: YouTubeRef, mode: Mode, limit: int, start: int = 1) -> PlaylistMeta:
         """Fetch the list and, for Whisper modes, enforce the duration budget up front."""
-        pm = self._yt.playlist(ref, self.effective_limit(limit))
+        pm = self._yt.playlist(ref, self.effective_limit(limit), start)
         if mode != "captions":
             fallback = self._settings.max_duration_min * 60
             total_s = sum(
@@ -369,15 +379,16 @@ class _Playlists:
             if total_s > budget_min * 60:
                 raise LimitExceededError(
                     f"Playlist may need up to {total_s // 60} min of Whisper transcription; "
-                    f"the limit is {budget_min} min. Use mode='captions' or a smaller limit."
+                    f"the limit is {budget_min} min. Use mode='captions' or a smaller limit "
+                    "(then continue with start)."
                 )
         return pm
 
     @staticmethod
     def pending(pm: PlaylistMeta) -> list[PlaylistItem]:
         return [
-            PlaylistItem(index=i, video_id=e.video_id, title=e.title, status="pending")
-            for i, e in enumerate(pm.entries, start=1)
+            PlaylistItem(index=e.position, video_id=e.video_id, title=e.title, status="pending")
+            for e in pm.entries
         ]
 
     @staticmethod
@@ -395,27 +406,38 @@ class _Playlists:
             internal = InternalError()
             item.error, item.error_code = str(internal), internal.code
 
-    def left_out(self, pm: PlaylistMeta, limit: int) -> list[str]:
+    def left_out(self, pm: PlaylistMeta, limit: int, start: int) -> list[str]:
         """What the result does not cover, in words a model can pass on to the user."""
         notes = []
-        if pm.skipped:
+        if pm.next_start is not None:
             eff, top = self.effective_limit(limit), self._settings.playlist_max
-            more = "this server's maximum" if eff >= top else f"pass a higher limit, up to {top}"
-            notes.append(f"{pm.skipped} more videos were left out (limit {eff}; {more}).")
+            count = "More videos may follow" if pm.skipped is None else f"{pm.skipped} more videos"
+            higher = "" if eff >= top else f" or a higher limit, up to {top}"
+            notes.append(f"{count} (limit {eff}): call again with start={pm.next_start}{higher}.")
+        elif not pm.entries and not pm.rejected and start > 1:
+            notes.append(f"There are no videos at position {start} or later.")
+        elif pm.hidden:
+            notes.append(
+                f"YouTube counts {pm.hidden} more videos but does not list them "
+                "(probably private or deleted)."
+            )
         if pm.rejected:
             notes.append(f"{pm.rejected} entries were unavailable or invalid.")
         return notes
 
-    def index(self, pm: PlaylistMeta, items: list[PlaylistItem], limit: int) -> PlaylistIndex:
+    def index(
+        self, pm: PlaylistMeta, items: list[PlaylistItem], limit: int, start: int
+    ) -> PlaylistIndex:
         return PlaylistIndex(
             playlist_id=pm.playlist_id,
             title=pm.title,
             total=pm.total,
             skipped=pm.skipped,
+            next_start=pm.next_start,
             done=sum(1 for i in items if i.status == "done"),
             errors=sum(1 for i in items if i.status == "error"),
             items=items,
-            note=" ".join(self.left_out(pm, limit)) or None,
+            note=" ".join(self.left_out(pm, limit, start)) or None,
         )
 
     def run_blocking(
@@ -426,11 +448,12 @@ class _Playlists:
         progress: ProgressFn,
         model: str | None = None,
         limit: int = 0,
+        start: int = 1,
     ) -> PlaylistIndex:
         """Coordinator body for ``start_job`` (runs in its own thread, outside the pool)."""
         items = self.pending(pm)
-        for item, entry in zip(items, pm.entries, strict=True):
-            progress(f"{item.index}/{len(items)}: {entry.video_id}")
+        for n, (item, entry) in enumerate(zip(items, pm.entries, strict=True), start=1):
+            progress(f"{n}/{len(items)}: {entry.video_id}")
             item.status = "running"
             outcome: Transcript | Exception
             try:
@@ -438,7 +461,7 @@ class _Playlists:
             except Exception as exc:
                 outcome = exc
             self.finish(item, outcome)
-        return self.index(pm, items, limit)
+        return self.index(pm, items, limit, start)
 
     async def run_async(
         self,
@@ -448,21 +471,22 @@ class _Playlists:
         progress: Progress,
         model: str | None = None,
         limit: int = 0,
+        start: int = 1,
     ) -> PlaylistIndex:
         items = self.pending(pm)
-        for item, entry in zip(items, pm.entries, strict=True):
-            await progress.set_message(f"{item.index}/{len(items)}: {entry.video_id}")
+        for n, (item, entry) in enumerate(zip(items, pm.entries, strict=True), start=1):
+            await progress.set_message(f"{n}/{len(items)}: {entry.video_id}")
             item.status = "running"
             outcome: Transcript | Exception
-            start = functools.partial(
+            submit = functools.partial(
                 self._service.start, video_ref(entry.video_id), mode, lang, model=model
             )
             try:
-                outcome = await _await_transcript(start)
+                outcome = await _await_transcript(submit)
             except Exception as exc:
                 outcome = exc
             self.finish(item, outcome)
-        return self.index(pm, items, limit)
+        return self.index(pm, items, limit, start)
 
 
 async def _await_transcript(start: Callable[[], "Future[Transcript]"]) -> Transcript:
@@ -556,7 +580,7 @@ def build_server(
     playlists = _Playlists(settings, client, service)
     http = settings.transport == "http"
     limit_text = (
-        "How many videos to take, counted from the start of the playlist; 0 = the server "
+        "How many videos to take in one call; 0 = the server "
         f"default ({playlists.effective_limit(0)}). Higher values than {settings.playlist_max} "
         f"are lowered to {settings.playlist_max}."
     )
@@ -703,28 +727,30 @@ def build_server(
         description=_describe(
             "List the videos of a YouTube playlist (ids, titles, durations, total duration) "
             "without fetching any transcript. Use it to see what a playlist holds and how "
-            "long it is before transcribe_playlist; for one video use video_info. It lists "
-            "from the start and has no offset, so videos beyond the limit cannot be listed: "
-            "check skipped and note before saying that the list is complete."
+            "long it is before transcribe_playlist; for one video use video_info. A longer "
+            "playlist comes in pages: while next_start is not null, the list is not complete "
+            "and the next call takes start=next_start. total_duration covers this page only."
         ),
         annotations=_annotations(
             read_only=True, open_world=True, idempotent=True, title="Playlist info"
         ),
     )
-    def playlist_info(url: PlaylistUrl, limit: Limit = 0) -> PlaylistInfoResult:
+    def playlist_info(
+        url: PlaylistUrl, limit: Limit = 0, start: StartArg = 1
+    ) -> PlaylistInfoResult:
         ref = _playlist(url)
-        pm = client.playlist(ref, playlists.effective_limit(limit))
+        pm = client.playlist(ref, playlists.effective_limit(limit), start)
         videos = [
             PlaylistVideo(
-                index=i,
+                index=e.position,
                 video_id=e.video_id,
                 title=e.title,
                 duration=_dur(e.duration_s),
                 duration_s=e.duration_s,
             )
-            for i, e in enumerate(pm.entries, start=1)
+            for e in pm.entries
         ]
-        notes = playlists.left_out(pm, limit)
+        notes = playlists.left_out(pm, limit, start)
         if any(e.duration_s is None for e in pm.entries):
             notes.append("Some durations are unknown; total_duration counts only known ones.")
         total_s = _entries_duration(pm.entries)
@@ -736,6 +762,7 @@ def build_server(
             returned=len(videos),
             skipped=pm.skipped,
             rejected=pm.rejected,
+            next_start=pm.next_start,
             total_duration=fmt_ts(total_s),
             total_duration_s=total_s,
             videos=videos,
@@ -749,9 +776,10 @@ def build_server(
             "by one. Returns an index with a status per video, not the text: then read each "
             "video with get_transcript. Use it before summarising or comparing a playlist; to "
             "only list the videos use playlist_info. Blocks until all are done; if a long call "
-            "may time out use start_job. Videos beyond the limit are left out: check skipped "
-            "and note. A failing video does not stop the rest. mode='auto' or 'whisper' is "
-            "refused at once when the videos exceed the server's Whisper time budget."
+            "may time out use start_job. If next_start is not null, more videos are left: call "
+            "again with start=next_start. A failing video does not stop the rest. mode='auto' "
+            "or 'whisper' is refused at once when the videos exceed the server's Whisper time "
+            "budget."
         ),
         annotations=_annotations(
             read_only=False, open_world=True, idempotent=True, title="Transcribe playlist"
@@ -762,6 +790,7 @@ def build_server(
         mode: PlaylistModeArg = "captions",
         lang: Lang = "auto",
         limit: Limit = 0,
+        start: StartArg = 1,
         model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
     ) -> PlaylistIndex:
@@ -770,8 +799,8 @@ def build_server(
         model = service.check_model(model)
         # Shares the max_active_jobs cap with start_job coordinators.
         with jobs.reserve():
-            pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit))
-            return await playlists.run_async(pm, mode, lang, progress, model, limit)
+            pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit, start))
+            return await playlists.run_async(pm, mode, lang, progress, model, limit, start)
 
     @tool(
         description=(
@@ -795,6 +824,7 @@ def build_server(
         mode: JobModeArg = None,
         lang: Lang = "auto",
         limit: JobLimit = 0,
+        start: JobStartArg = 1,
         model: ModelArg = None,
     ) -> JobStarted:
         lang = lang.lower()
@@ -817,10 +847,12 @@ def build_server(
             pref = _playlist(url)
             pmode: Mode = mode or "captions"
             jobs.check_capacity()  # refuse before fetching the list
-            pm = playlists.plan(pref, pmode, limit)
+            pm = playlists.plan(pref, pmode, limit, start)
 
             def playlist_job(progress: ProgressFn) -> dict[str, Any]:
-                return playlists.run_blocking(pm, pmode, lang, progress, model, limit).model_dump()
+                return playlists.run_blocking(
+                    pm, pmode, lang, progress, model, limit, start
+                ).model_dump()
 
             job_id = jobs.start("playlist", playlist_job)
         return JobStarted(job_id=job_id, hint=JOB_HINT)
