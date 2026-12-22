@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- MCP 2026-07-28: reading `transcript://` for an invalid id or a transcript that is not
+  cached answers `-32602` (Invalid Params, SEP-2164) instead of `-32603`; the message,
+  e.g. `[not_cached] Fetch the transcript first with get_transcript`, is unchanged.
+- Cache hints (SEP-2549): `tools/list`, `prompts/list` and `resources/templates/list`
+  carry `ttlMs` 600000 (10 minutes, `private`); transcript reads stay at `ttlMs` 0.
+- Dependencies upgraded; FastMCP and fastmcp-tasks now require 4.2.11 (security fixes,
+  some for background tasks). yt-dlp 2026.12.12.
+- CI runs the MCP conformance suite 0.2.0 (was 0.2.0-alpha.12).
+
 - Progress in blocking calls: `get_transcript`, `transcribe_playlist` and
   `transcribe_file` send MCP `notifications/progress` when the request carries a
   `progressToken` (in clients without the Tasks extension). A
