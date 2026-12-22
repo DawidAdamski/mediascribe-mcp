@@ -321,6 +321,10 @@ def cache_stats(root: Path) -> dict[str, Any]:
     }
 
 
+_Entry = tuple[float, int, Path]  # (mtime, size, path), as from _files_of
+_Drop = Callable[[Path, _Entry], None]
+
+
 def prune_cache(
     root: Path,
     *,
@@ -335,13 +339,13 @@ def prune_cache(
     as a link, its target is never touched); ``work/`` is never entered."""
     now = time.time()
     result = PruneResult()
-    videos: dict[Path, list[tuple[float, int, Path]]] = {}
+    videos: dict[Path, list[_Entry]] = {}
     for video in _video_dirs(root):
         files = _files_of(video)
         if files:
             videos[video] = files
 
-    def drop(video: Path, entry: tuple[float, int, Path]) -> None:
+    def drop(video: Path, entry: _Entry) -> None:
         _, size, path = entry
         if dry_run or _unlink(path):
             result.files += 1
@@ -351,48 +355,72 @@ def prune_cache(
         videos[video].remove(entry)
 
     if clear_all:
-        for video in list(videos):
-            for entry in list(videos[video]):
-                drop(video, entry)
+        _drop_all(videos, drop)
     else:
         if ttl_s is not None:
-            for video in list(videos):
-                for entry in list(videos[video]):
-                    if now - entry[0] > ttl_s:
-                        drop(video, entry)
+            _drop_expired(videos, drop, now, ttl_s)
         if max_entries is not None:
-            live = [(max(m for m, _, _ in f), v) for v, f in videos.items() if f]
-            live.sort(key=lambda item: item[0])
-            for _, video in live[: max(0, len(live) - max_entries)]:
-                for entry in list(videos[video]):
-                    drop(video, entry)
+            _drop_oldest_videos(videos, drop, max_entries)
         if max_bytes is not None:
-            rest = [(e, v) for v, f in videos.items() for e in f]
-            total = sum(e[1] for e, _ in rest)
-            for entry, video in sorted(rest, key=lambda item: item[0][0]):
-                if total <= max_bytes:
-                    break
-                drop(video, entry)
-                total -= entry[1]
-    for video, files in videos.items():
-        if files:
-            continue
-        if dry_run:
-            result.videos += 1
-            continue
-        try:
-            video.rmdir()  # only succeeds when empty (foreign files keep it)
-            result.videos += 1
-        except OSError:
-            pass
-    if not dry_run:
-        for video in _video_dirs(root):
-            if video not in videos:
-                try:
-                    video.rmdir()
-                except OSError:
-                    pass
+            _drop_until_size(videos, drop, max_bytes)
+    _remove_empty_dirs(root, videos, result, dry_run)
     return result
+
+
+def _drop_all(videos: dict[Path, list[_Entry]], drop: _Drop) -> None:
+    for video, entries in videos.items():
+        for entry in list(entries):
+            drop(video, entry)
+
+
+def _drop_expired(videos: dict[Path, list[_Entry]], drop: _Drop, now: float, ttl_s: float) -> None:
+    for video, entries in videos.items():
+        for entry in list(entries):
+            if now - entry[0] > ttl_s:
+                drop(video, entry)
+
+
+def _drop_oldest_videos(videos: dict[Path, list[_Entry]], drop: _Drop, max_entries: int) -> None:
+    """Keep the ``max_entries`` videos changed most recently; drop the rest whole."""
+    live = [(max(m for m, _, _ in f), v) for v, f in videos.items() if f]
+    live.sort(key=lambda item: item[0])
+    for _, video in live[: max(0, len(live) - max_entries)]:
+        for entry in list(videos[video]):
+            drop(video, entry)
+
+
+def _drop_until_size(videos: dict[Path, list[_Entry]], drop: _Drop, max_bytes: int) -> None:
+    """Drop the oldest files until the rest fits in ``max_bytes``."""
+    rest = [(e, v) for v, f in videos.items() for e in f]
+    total = sum(e[1] for e, _ in rest)
+    for entry, video in sorted(rest, key=lambda item: item[0][0]):
+        if total <= max_bytes:
+            break
+        drop(video, entry)
+        total -= entry[1]
+
+
+def _remove_empty_dirs(
+    root: Path, videos: dict[Path, list[_Entry]], result: PruneResult, dry_run: bool
+) -> None:
+    """Remove video directories left without files; count those emptied by pruning."""
+    for video, files in videos.items():
+        if not files and (dry_run or _rmdir_if_empty(video)):
+            result.videos += 1
+    if dry_run:
+        return
+    for video in _video_dirs(root):
+        if video not in videos:
+            _rmdir_if_empty(video)
+
+
+def _rmdir_if_empty(path: Path) -> bool:
+    """Remove ``path`` if it is empty. Foreign files keep it: that is not an error."""
+    try:
+        path.rmdir()
+    except OSError:
+        return False
+    return True
 
 
 def count_entries(root: Path) -> int:

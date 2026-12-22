@@ -17,6 +17,7 @@ may be logged.
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -41,7 +42,7 @@ from .jobs import ProgressFn, WorkQueue
 from .logging_setup import logger
 from .store import LANG_RE, Transcript, TranscriptStore, check_lang, kind_of
 from .urls import VIDEO_ID_RE, YouTubeRef
-from .whisper import WhisperBackend, allowed_models, model_of
+from .whisper import WhisperBackend, WhisperResult, allowed_models, model_of
 from .whisper.local import communicate_or_kill
 from .youtube import VideoMeta, YouTubeClient, is_live
 
@@ -139,6 +140,25 @@ def _texts(segments: list[Segment]) -> tuple[str, str]:
     if not segments:
         raise NotAvailableError("Transcription produced no text")
     return to_plain(segments), to_timed(segments)
+
+
+def _file_transcript(
+    file_id: str, path: Path, duration_s: int | None, result: WhisperResult, lang: str
+) -> Transcript:
+    plain, timed = _texts(result.segments)
+    return Transcript(
+        video_id=file_id,
+        url=path.as_uri(),
+        title=path.name,
+        channel=None,
+        published=None,
+        duration_s=duration_s,
+        language=_lang_key(result.language, lang),
+        source=result.source,
+        plain_text=plain,
+        timed_text=timed,
+        created=_now(),
+    )
 
 
 class TranscriptService:
@@ -284,11 +304,10 @@ class TranscriptService:
     ) -> Future[Transcript]:
         """Transcribe a local media file inside one of ``media_dirs``.
 
-        Order matters: the allowlist is checked on the resolved path (symlinks
-        followed) before existence, so nothing is revealed about paths outside
-        it. Duration is limited by ``max_duration_min`` through ffprobe when it
-        is installed; without ffprobe (or when it reports no duration) only the
-        Whisper timeout (``whisper_timeout_min``) bounds the job.
+        The path is checked by ``_resolve_media_path``. Duration is limited by
+        ``max_duration_min`` through ffprobe when it is installed; without
+        ffprobe (or when it reports no duration) only the Whisper timeout
+        (``whisper_timeout_min``) bounds the job.
         """
         if not self._settings.media_dirs:
             raise FeatureDisabledError(
@@ -300,21 +319,7 @@ class TranscriptService:
         lang = check_lang(lang)
         model = self.check_model(model)
         accept = model_filter(model)
-        try:
-            resolved = Path(path).expanduser().resolve(strict=False)
-            roots = [d.expanduser().resolve(strict=False) for d in self._settings.media_dirs]
-        except (OSError, RuntimeError, ValueError):
-            raise PathNotAllowedError("Path is not allowed") from None
-        if not any(resolved.is_relative_to(root) for root in roots):
-            raise PathNotAllowedError("Path is outside the allowed media directories")
-        if resolved.suffix.lower() not in MEDIA_EXTENSIONS:
-            raise PathNotAllowedError("Unsupported file type")
-        try:
-            st = resolved.stat()
-        except (OSError, ValueError):
-            raise NotAvailableError("File not found") from None
-        if not resolved.is_file():
-            raise NotAvailableError("File not found")
+        resolved, st = self._resolve_media_path(path)
         if _which("ffmpeg") is None:
             raise FeatureDisabledError("ffmpeg is not installed")
 
@@ -340,24 +345,34 @@ class TranscriptService:
                 self._convert(resolved, wav)
                 _report(progress, "transcribing")
                 result = whisper.transcribe(wav, lang, timeout_s=self._timeout_s, model=model)
-            plain, timed = _texts(result.segments)
-            t = Transcript(
-                video_id=file_id,
-                url=resolved.as_uri(),
-                title=resolved.name,
-                channel=None,
-                published=None,
-                duration_s=duration,
-                language=_lang_key(result.language, lang),
-                source=result.source,
-                plain_text=plain,
-                timed_text=timed,
-                created=_now(),
-            )
+            t = _file_transcript(file_id, resolved, duration, result, lang)
             self._store.put(t)
             return t
 
         return self._queue.run(self._queue_key(file_id, lang, model), leaf)
+
+    def _resolve_media_path(self, path: str) -> tuple[Path, os.stat_result]:
+        """The resolved path of an allowed media file and its stat.
+
+        The allowlist is checked on the resolved path (symlinks followed) before
+        existence, so nothing is revealed about paths outside it.
+        """
+        try:
+            resolved = Path(path).expanduser().resolve(strict=False)
+            roots = [d.expanduser().resolve(strict=False) for d in self._settings.media_dirs]
+        except (OSError, RuntimeError, ValueError):
+            raise PathNotAllowedError("Path is not allowed") from None
+        if not any(resolved.is_relative_to(root) for root in roots):
+            raise PathNotAllowedError("Path is outside the allowed media directories")
+        if resolved.suffix.lower() not in MEDIA_EXTENSIONS:
+            raise PathNotAllowedError("Unsupported file type")
+        try:
+            st = resolved.stat()
+        except (OSError, ValueError):
+            raise NotAvailableError("File not found") from None
+        if not resolved.is_file():
+            raise NotAvailableError("File not found")
+        return resolved, st
 
     @staticmethod
     def _probe_duration(src: Path) -> int | None:
