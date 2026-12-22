@@ -11,6 +11,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp_tasks import call_tool_task
+from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 
 from mediascribe_mcp import models, server
@@ -714,6 +715,18 @@ async def test_resource_rejects_bad_id(client: Client[Any], store: TranscriptSto
     with pytest.raises(Exception) as exc:
         await client.read_resource(f"transcript://{VID}.md")
     assert "[not_cached]" in str(exc.value)
+
+
+async def test_resource_not_found_is_invalid_params(client: Client[Any]) -> None:
+    """SEP-2164 (2026-07-28): a resource that does not exist is -32602, not -32002/-32603;
+    the message keeps the hint for the model."""
+    with pytest.raises(MCPError) as exc:
+        await client.read_resource(f"transcript://{VID}.md")
+    assert exc.value.code == -32602
+    assert exc.value.message.startswith("[not_cached] Fetch the transcript first")
+    with pytest.raises(MCPError) as exc:
+        await client.read_resource("transcript://short.md")
+    assert exc.value.code == -32602
 
 
 async def test_resource_is_neutralized(client: Client[Any], store: TranscriptStore) -> None:

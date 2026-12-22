@@ -264,16 +264,20 @@ def _ignore_result(fut: "asyncio.Future[Any]") -> None:
         logger.debug("progress update failed: %s", type(fut.exception()).__name__)
 
 
-def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
+def _user_errors(
+    fn: F, *, error: type[Exception] = ToolError, internal_error: type[Exception] | None = None
+) -> F:
     """Map ``UserFacingError`` to ``error("[code] message")``; anything else to
-    ``[internal]`` after logging it (redacted) on the server side only."""
+    ``internal_error("[internal] ...")`` (default: ``error``) after logging it
+    (redacted) on the server side only."""
+    internal_cls = internal_error or error
 
     def convert(exc: Exception) -> Exception:
         if isinstance(exc, UserFacingError):
             return error(f"[{exc.code}] {exc}")
         logger.error("Unexpected error in %s", fn.__name__, exc_info=exc)
         internal = InternalError()
-        return error(f"[{internal.code}] {internal}")
+        return internal_cls(f"[{internal.code}] {internal}")
 
     if inspect.iscoroutinefunction(fn):
 
@@ -281,7 +285,7 @@ def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 return await fn(*args, **kwargs)
-            except (ToolError, ResourceError):
+            except (ToolError, ResourceError, ValidationError):
                 raise
             except Exception as exc:
                 raise convert(exc) from None
@@ -292,7 +296,7 @@ def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return fn(*args, **kwargs)
-        except (ToolError, ResourceError):
+        except (ToolError, ResourceError, ValidationError):
             raise
         except Exception as exc:
             raise convert(exc) from None
@@ -1220,7 +1224,11 @@ def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
         name="transcript",
         description=_describe("Cached transcript of a video as Markdown text with timestamps."),
         mime_type="text/markdown",
-    )(_user_errors(transcript_resource, error=ResourceError))
+    )(
+        # SEP-2164: a bad id or an uncached transcript is invalid params (-32602);
+        # FastMCP keeps the message of a ValidationError, so the hint survives.
+        _user_errors(transcript_resource, error=ValidationError, internal_error=ResourceError)
+    )
 
 
 def http_app(mcp: FastMCP, settings: Settings) -> HttpGuard:
