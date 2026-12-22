@@ -164,6 +164,39 @@ def _int_or_none(value: Any) -> int | None:
     return int(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _read_subtitles(files: list[Path]) -> list[Segment]:
+    """Segments of the downloaded subtitle file, json3 preferred, VTT as fallback."""
+    f = next((p for p in files if p.suffix == ".json3"), files[0])
+    if f.stat().st_size > _MAX_SUBTITLE_BYTES:
+        raise LimitExceededError("Subtitle file is too large")
+    raw = f.read_text(encoding="utf-8", errors="replace")
+    try:
+        return parse_json3(raw) if f.suffix == ".json3" else parse_vtt(raw)
+    except (json.JSONDecodeError, ValueError):
+        return parse_vtt(raw)
+
+
+def _playlist_entries(items: list[Any], start: int) -> list[PlaylistEntry]:
+    """Valid entries of a flat playlist page; ``start`` is the position of ``items[0]``."""
+    entries: list[PlaylistEntry] = []
+    for position, item in enumerate(items, start=start):
+        if not isinstance(item, dict):
+            continue
+        vid = item.get("id")
+        # entry["url"] is deliberately never read.
+        if not isinstance(vid, str) or not VIDEO_ID_RE.fullmatch(vid):
+            continue
+        entries.append(
+            PlaylistEntry(
+                vid,
+                _str_or_none(item.get("title")),
+                _int_or_none(item.get("duration")),
+                position,
+            )
+        )
+    return entries
+
+
 class YouTubeClient:
     def __init__(
         self,
@@ -239,44 +272,43 @@ class YouTubeClient:
             chosen = pick_lang(pool, lang, meta.original_language)
             if not chosen:
                 continue
-            with tempfile.TemporaryDirectory(prefix="mediascribe-subs-") as td:
-                extra = {
-                    "skip_download": True,
-                    "writesubtitles": source == "manual",
-                    "writeautomaticsub": source == "auto",
-                    "subtitleslangs": [chosen],
-                    "subtitlesformat": "json3/vtt/best",
-                    "outtmpl": str(Path(td) / "sub.%(ext)s"),
-                }
-                try:
-                    with self._opts(extra) as opts, self._factory(opts) as ydl:
-                        ydl.download([url])
-                except YoutubeDLError as e:
-                    mapped = map_error(e)
-                    if mapped.message != _GENERIC_FAILURE and "Unsupported" not in mapped.message:
-                        raise mapped from None
-                    logger.debug("caption download failed: %s", e)
-                    continue
-                files = sorted(p for p in Path(td).iterdir() if p.is_file())
-                if not files:
-                    continue
-                f = next((p for p in files if p.suffix == ".json3"), files[0])
-                if f.stat().st_size > _MAX_SUBTITLE_BYTES:
-                    raise LimitExceededError("Subtitle file is too large")
-                raw = f.read_text(encoding="utf-8", errors="replace")
-                try:
-                    segs = parse_json3(raw) if f.suffix == ".json3" else parse_vtt(raw)
-                except (json.JSONDecodeError, ValueError):
-                    segs = parse_vtt(raw)
-                if segs:
-                    return CaptionResult(
-                        segs,
-                        chosen,
-                        "youtube-captions-manual"
-                        if source == "manual"
-                        else "youtube-captions-auto",
-                    )
+            segs = self._download_captions(url, source, chosen)
+            if segs:
+                return CaptionResult(
+                    segs,
+                    chosen,
+                    "youtube-captions-manual" if source == "manual" else "youtube-captions-auto",
+                )
         return None
+
+    def _download_captions(
+        self, url: str, source: Literal["manual", "auto"], lang: str
+    ) -> list[Segment]:
+        """Captions of one source and language; empty when there are none to use.
+
+        A generic or "Unsupported" yt-dlp failure means this track is unusable
+        (the caller tries the next source); any other failure is raised.
+        """
+        with tempfile.TemporaryDirectory(prefix="mediascribe-subs-") as td:
+            extra = {
+                "skip_download": True,
+                "writesubtitles": source == "manual",
+                "writeautomaticsub": source == "auto",
+                "subtitleslangs": [lang],
+                "subtitlesformat": "json3/vtt/best",
+                "outtmpl": str(Path(td) / "sub.%(ext)s"),
+            }
+            try:
+                with self._opts(extra) as opts, self._factory(opts) as ydl:
+                    ydl.download([url])
+            except YoutubeDLError as e:
+                mapped = map_error(e)
+                if mapped.message != _GENERIC_FAILURE and "Unsupported" not in mapped.message:
+                    raise mapped from None
+                logger.debug("caption download failed: %s", e)
+                return []
+            files = sorted(p for p in Path(td).iterdir() if p.is_file())
+            return _read_subtitles(files) if files else []
 
     def playlist(self, ref: YouTubeRef, limit: int, start: int = 1) -> PlaylistMeta:
         """One page: up to ``limit`` videos from the 1-based position ``start``."""
@@ -291,27 +323,10 @@ class YouTubeClient:
             raise map_error(e) from None
         if not isinstance(info, dict):
             raise NotAvailableError(_GENERIC_FAILURE)
-        entries: list[PlaylistEntry] = []
-        rejected = 0
-        returned = 0
-        for position, item in enumerate(info.get("entries") or [], start=start):
-            returned += 1
-            if not isinstance(item, dict):
-                rejected += 1
-                continue
-            vid = item.get("id")
-            # entry["url"] is deliberately never read.
-            if not isinstance(vid, str) or not VIDEO_ID_RE.fullmatch(vid):
-                rejected += 1
-                continue
-            entries.append(
-                PlaylistEntry(
-                    vid,
-                    _str_or_none(item.get("title")),
-                    _int_or_none(item.get("duration")),
-                    position,
-                )
-            )
+        raw_entries = list(info.get("entries") or [])
+        entries = _playlist_entries(raw_entries, start)
+        rejected = len(raw_entries) - len(entries)
+        returned = len(raw_entries)
         total = _int_or_none(info.get("playlist_count"))
         after = start + returned  # position right behind this page
         missing = None if total is None else max(total - after + 1, 0)
