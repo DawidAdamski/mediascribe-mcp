@@ -729,6 +729,21 @@ async def test_resource_not_found_is_invalid_params(client: Client[Any]) -> None
     assert exc.value.code == -32602
 
 
+async def test_cache_hints(client: Client[Any], store: TranscriptStore) -> None:
+    """SEP-2549: the lists are fixed while the server runs, so clients may keep them for
+    ten minutes; a transcript read is not cached (the best transcript can change)."""
+    for result in [
+        await client.list_tools_mcp(),
+        await client.list_prompts_mcp(),
+        await client.list_resource_templates_mcp(),
+    ]:
+        assert (result.ttl_ms, result.cache_scope) == (600_000, "private")
+    put(store)
+    read = await client.read_resource_mcp(f"transcript://{VID}.md")
+    assert (read.ttl_ms, read.cache_scope) == (0, "private")
+    assert read.contents[0].mime_type == "text/markdown"
+
+
 async def test_resource_is_neutralized(client: Client[Any], store: TranscriptStore) -> None:
     put(store, text="```dataviewjs\nalert(1)\n```")
     contents = await client.read_resource(f"transcript://{VID}.md")
