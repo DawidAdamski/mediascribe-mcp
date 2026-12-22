@@ -1,5 +1,8 @@
 # Known conformance failures (baseline), classified. Reviewed against
-# @modelcontextprotocol/conformance 0.2.0-alpha.12, --requirements 2026-07-28.
+# @modelcontextprotocol/conformance 0.2.0, --requirements 2026-07-28.
+# Extension scenarios (tasks-*, http-custom-header-server-validation) are reported but not
+# judged against this file; their failures also come from missing suite fixtures
+# (slow_compute, failing_job, a tool with x-mcp-header annotations).
 #
 # Why so many entries: most scenarios call fixture tools/prompts/resources that only the
 # suite's own "everything" reference server provides (test_simple_text, test_image_content,

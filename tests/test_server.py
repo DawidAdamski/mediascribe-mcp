@@ -11,6 +11,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp_tasks import call_tool_task
+from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel
 
 from mediascribe_mcp import models, server
@@ -714,6 +715,33 @@ async def test_resource_rejects_bad_id(client: Client[Any], store: TranscriptSto
     with pytest.raises(Exception) as exc:
         await client.read_resource(f"transcript://{VID}.md")
     assert "[not_cached]" in str(exc.value)
+
+
+async def test_resource_not_found_is_invalid_params(client: Client[Any]) -> None:
+    """SEP-2164 (2026-07-28): a resource that does not exist is -32602, not -32002/-32603;
+    the message keeps the hint for the model."""
+    with pytest.raises(MCPError) as exc:
+        await client.read_resource(f"transcript://{VID}.md")
+    assert exc.value.code == -32602
+    assert exc.value.message.startswith("[not_cached] Fetch the transcript first")
+    with pytest.raises(MCPError) as exc:
+        await client.read_resource("transcript://short.md")
+    assert exc.value.code == -32602
+
+
+async def test_cache_hints(client: Client[Any], store: TranscriptStore) -> None:
+    """SEP-2549: the lists are fixed while the server runs, so clients may keep them for
+    ten minutes; a transcript read is not cached (the best transcript can change)."""
+    for result in [
+        await client.list_tools_mcp(),
+        await client.list_prompts_mcp(),
+        await client.list_resource_templates_mcp(),
+    ]:
+        assert (result.ttl_ms, result.cache_scope) == (600_000, "private")
+    put(store)
+    read = await client.read_resource_mcp(f"transcript://{VID}.md")
+    assert (read.ttl_ms, read.cache_scope) == (0, "private")
+    assert read.contents[0].mime_type == "text/markdown"
 
 
 async def test_resource_is_neutralized(client: Client[Any], store: TranscriptStore) -> None:

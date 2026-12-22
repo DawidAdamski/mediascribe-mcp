@@ -8,8 +8,8 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
-    "fastmcp>=4.2.7,<5",
-    "fastmcp-tasks>=4.2.7,<5",
+    "fastmcp>=4.2.11,<5",
+    "fastmcp-tasks>=4.2.11,<5",
     "yt-dlp[default,deno]",
     "pydantic-settings>=2",
     "jinja2>=3.1",

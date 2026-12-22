@@ -5,8 +5,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Pinned: --requirements exists only in the 0.2 alpha line (0.1.x has no 2026-07-28).
-SUITE_VERSION="${CONFORMANCE_VERSION:-0.2.0-alpha.12}"
+# Pinned: --requirements 2026-07-28 needs the 0.2 line (0.1.x has no 2026-07-28).
+SUITE_VERSION="${CONFORMANCE_VERSION:-0.2.0}"
 PROJECT="${CONFORMANCE_PROJECT:-mediascribe-conf}"
 export MEDIASCRIBE_HOST_PORT="${MEDIASCRIBE_HOST_PORT:-8000}"
 PROXY_PORT="${PROXY_PORT:-8001}"

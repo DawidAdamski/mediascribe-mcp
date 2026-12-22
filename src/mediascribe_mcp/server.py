@@ -31,6 +31,7 @@ import yt_dlp.version
 from fastmcp import FastMCP
 from fastmcp.dependencies import Progress
 from fastmcp.exceptions import ResourceError, ToolError, ValidationError
+from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import OptionalCurrentContext
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
@@ -92,6 +93,9 @@ UNKNOWN_JOB_HINT = (
 JOB_HINT = "Poll job_status(job_id) every 10-30 s until status is 'done' or 'error'."
 NO_WHISPER_WARNING = "No Whisper backend: videos without captions cannot be transcribed"
 TASK_RESULT_TTL = timedelta(hours=1)
+# SEP-2549 freshness hint for tools/prompts/templates lists, which do not change while
+# the server runs. Short, so a client sees a new tool soon after an upgrade.
+LIST_CACHE_TTL_S = 600
 # Work dirs of other processes untouched for whisper_timeout_min + this are stale.
 WORK_DIR_MARGIN_MIN = 60
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
@@ -264,16 +268,20 @@ def _ignore_result(fut: "asyncio.Future[Any]") -> None:
         logger.debug("progress update failed: %s", type(fut.exception()).__name__)
 
 
-def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
+def _user_errors(
+    fn: F, *, error: type[Exception] = ToolError, internal_error: type[Exception] | None = None
+) -> F:
     """Map ``UserFacingError`` to ``error("[code] message")``; anything else to
-    ``[internal]`` after logging it (redacted) on the server side only."""
+    ``internal_error("[internal] ...")`` (default: ``error``) after logging it
+    (redacted) on the server side only."""
+    internal_cls = internal_error or error
 
     def convert(exc: Exception) -> Exception:
         if isinstance(exc, UserFacingError):
             return error(f"[{exc.code}] {exc}")
         logger.error("Unexpected error in %s", fn.__name__, exc_info=exc)
         internal = InternalError()
-        return error(f"[{internal.code}] {internal}")
+        return internal_cls(f"[{internal.code}] {internal}")
 
     if inspect.iscoroutinefunction(fn):
 
@@ -281,7 +289,7 @@ def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 return await fn(*args, **kwargs)
-            except (ToolError, ResourceError):
+            except (ToolError, ResourceError, ValidationError):
                 raise
             except Exception as exc:
                 raise convert(exc) from None
@@ -292,7 +300,7 @@ def _user_errors(fn: F, *, error: type[Exception] = ToolError) -> F:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return fn(*args, **kwargs)
-        except (ToolError, ResourceError):
+        except (ToolError, ResourceError, ValidationError):
             raise
         except Exception as exc:
             raise convert(exc) from None
@@ -708,6 +716,8 @@ def _new_mcp(d: _Deps) -> FastMCP:
         auth=auth,
         lifespan=lifespan,
         mask_error_details=True,
+        cache_ttl=LIST_CACHE_TTL_S,
+        cache_scope="private",
     )
     mcp.add_extension(
         TasksExtension(
@@ -1209,18 +1219,25 @@ def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
             settings, backend.name if backend else None, cache.count(), service.allowed_models
         )
 
-    def transcript_resource(video_id: str) -> str:
+    def transcript_resource(video_id: str) -> ResourceResult:
         t = cache.best(check_id(video_id))
         if t is None:
             raise NotCachedError("Fetch the transcript first with get_transcript")
-        return neutralize(t.timed_text, strict=True)
+        text = neutralize(t.timed_text, strict=True)
+        # ttl_ms=0: the best cached transcript of a video can change (a new language,
+        # a Whisper run), so a read is not reused.
+        return ResourceResult([ResourceContent(text, mime_type="text/markdown")], ttl_ms=0)
 
     mcp.resource(
         "transcript://{video_id}.md",
         name="transcript",
         description=_describe("Cached transcript of a video as Markdown text with timestamps."),
         mime_type="text/markdown",
-    )(_user_errors(transcript_resource, error=ResourceError))
+    )(
+        # SEP-2164: a bad id or an uncached transcript is invalid params (-32602);
+        # FastMCP keeps the message of a ValidationError, so the hint survives.
+        _user_errors(transcript_resource, error=ValidationError, internal_error=ResourceError)
+    )
 
 
 def http_app(mcp: FastMCP, settings: Settings) -> HttpGuard:
