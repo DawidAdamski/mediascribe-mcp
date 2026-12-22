@@ -18,12 +18,12 @@ class SingleTokenVerifier(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         try:
             candidate = token.encode("utf-8")
-            ok = False
-            for t in self._tokens:
-                # No short-circuit: every configured token is compared.
-                ok = hmac.compare_digest(candidate, t) or ok
-        except Exception:
+        except UnicodeEncodeError:  # e.g. a lone surrogate: cannot match any token
             return None
+        ok = False
+        for t in self._tokens:
+            # No short-circuit: every configured token is compared.
+            ok = hmac.compare_digest(candidate, t) or ok
         if not ok:
             return None
         return AccessToken(token=token, client_id="owner", scopes=[])
