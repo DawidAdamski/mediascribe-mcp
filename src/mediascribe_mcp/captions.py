@@ -36,7 +36,7 @@ _VTT_TS = re.compile(
 )
 
 
-def parse_vtt(raw: str) -> list[Segment]:
+def parse_vtt(raw: str) -> list[Segment]:  # noqa: C901 - one pass over cue lines; each branch is a VTT case
     """Parse VTT, dropping the rolling duplicates typical for YouTube auto captions."""
     out: list[Segment] = []
     start: float | None = None
@@ -81,7 +81,7 @@ def parse_vtt(raw: str) -> list[Segment]:
     return deduped
 
 
-def pick_lang(available: Mapping[str, Any], want: str, original: str | None) -> str | None:
+def pick_lang(available: Mapping[str, Any], want: str, original: str | None) -> str | None:  # noqa: C901 - ordered fallback list of language matches
     """Choose a caption track key; never prefers an auto-translation over the original."""
     if not available:
         return None

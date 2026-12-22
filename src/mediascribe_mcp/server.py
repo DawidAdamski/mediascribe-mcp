@@ -938,7 +938,7 @@ def _add_playlist_tools(mcp: FastMCP, d: _Deps) -> None:
             return await playlists.run_async(pm, mode, lang, reporter, model, limit, start)
 
 
-def _add_job_tools(mcp: FastMCP, d: _Deps) -> None:
+def _add_job_tools(mcp: FastMCP, d: _Deps) -> None:  # noqa: C901 - counts the bodies of both registered tools
     """start_job and job_status, for clients without Tasks."""
     service, playlists, jobs, cache = d.service, d.playlists, d.jobs, d.cache
     JobLimit = Annotated[  # noqa: N806 - a type

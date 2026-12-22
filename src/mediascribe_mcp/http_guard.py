@@ -25,7 +25,7 @@ class HttpGuard:
         self._max_bytes = max_bytes
         self._origins = frozenset(o.rstrip("/").lower() for o in allowed_origins)
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # noqa: C901 - ASGI guard: one check per request property, in order
         if scope["type"] != "http" or scope.get("path") == _HEALTH_PATH:
             await self.app(scope, receive, send)
             return
