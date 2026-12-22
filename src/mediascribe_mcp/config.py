@@ -224,7 +224,7 @@ def _is_loopback(host: str | None) -> bool:
         return False
 
 
-def _validate(s: Settings) -> None:
+def _validate(s: Settings) -> None:  # noqa: C901 - flat list of independent setting checks
     if s.transport == "http":
         if s.auth_token is None:
             raise ConfigError(

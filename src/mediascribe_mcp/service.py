@@ -223,7 +223,7 @@ class TranscriptService:
         """Blocking variant of ``start``; for coordinator threads, never an event loop."""
         return self.start(ref, mode, lang, progress, model).result()
 
-    def start(
+    def start(  # noqa: C901 - cache, captions, then Whisper limits, in order
         self,
         ref: YouTubeRef,
         mode: Mode,

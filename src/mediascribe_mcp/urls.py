@@ -78,7 +78,7 @@ def _channel_error(name: str | None) -> InvalidUrlError:
     )
 
 
-def parse_youtube_url(raw: str) -> YouTubeRef:
+def parse_youtube_url(raw: str) -> YouTubeRef:  # noqa: C901 - one branch per accepted YouTube URL shape
     text = raw.strip()
     if not text:
         raise InvalidUrlError("Empty URL")
