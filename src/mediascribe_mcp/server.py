@@ -20,6 +20,7 @@ import shutil
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import date, timedelta
 from importlib.resources import as_file, files
 from typing import Annotated, Any, Literal, TypeVar
@@ -611,6 +612,21 @@ def _add_skills(mcp: FastMCP) -> None:
         return _skill_prompt("youtube-playlist-per-video", url, request, *extra)
 
 
+@dataclass(frozen=True)
+class _Deps:
+    """What the tools, resources and lifespan of one server share."""
+
+    settings: Settings
+    client: YouTubeClient
+    cache: TranscriptStore
+    backend: WhisperBackend | None
+    service: TranscriptService
+    playlists: _Playlists
+    jobs: JobRegistry
+    queue: WorkQueue
+    http: bool
+
+
 def build_server(
     settings: Settings,
     *,
@@ -618,6 +634,26 @@ def build_server(
     whisper: WhisperBackend | None | _Auto = AUTO,
     store: TranscriptStore | None = None,
 ) -> FastMCP:
+    d = _deps(settings, yt, whisper, store)
+    mcp = _new_mcp(d)
+    # Registration order is the order of tools/list.
+    _add_video_tools(mcp, d)
+    _add_playlist_tools(mcp, d)
+    _add_job_tools(mcp, d)
+    _add_note_tool(mcp, d)
+    if not d.http and settings.media_dirs:
+        _add_file_tool(mcp, d)
+    _add_status_and_resource(mcp, d)
+    _add_skills(mcp)
+    return mcp
+
+
+def _deps(
+    settings: Settings,
+    yt: YouTubeClient | None,
+    whisper: WhisperBackend | None | _Auto,
+    store: TranscriptStore | None,
+) -> _Deps:
     backend = select_backend(settings) if isinstance(whisper, _Auto) else whisper
     client = yt if yt is not None else YouTubeClient(settings)
     cache = (
@@ -634,17 +670,22 @@ def build_server(
     queue = WorkQueue(settings.max_concurrent_jobs, max_pending=leaf_queue_limit(settings))
     jobs = JobRegistry(settings.max_active_jobs)
     service = TranscriptService(settings, client, cache, backend, queue)
-    playlists = _Playlists(settings, client, service)
-    http = settings.transport == "http"
-    limit_text = (
-        "How many videos to take in one call; 0 = the server "
-        f"default ({playlists.effective_limit(0)}). Higher values than {settings.playlist_max} "
-        f"are lowered to {settings.playlist_max}."
+    return _Deps(
+        settings=settings,
+        client=client,
+        cache=cache,
+        backend=backend,
+        service=service,
+        playlists=_Playlists(settings, client, service),
+        jobs=jobs,
+        queue=queue,
+        http=settings.transport == "http",
     )
-    Limit = Annotated[int, Field(ge=0, description=limit_text)]  # noqa: N806 - a type
-    JobLimit = Annotated[  # noqa: N806 - a type
-        int, Field(ge=0, description=f"Only for kind='playlist'. {limit_text}")
-    ]
+
+
+def _new_mcp(d: _Deps) -> FastMCP:
+    """The FastMCP server with auth, Tasks, middleware and /health, before any tool."""
+    settings, jobs, queue, http = d.settings, d.jobs, d.queue, d.http
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
@@ -699,12 +740,35 @@ def build_server(
         async def health(request: Request) -> Response:
             return JSONResponse({"ok": True})
 
+    return mcp
+
+
+def _tool_registrar(mcp: FastMCP) -> Callable[..., Callable[[F], F]]:
+    """``@tool(...)``: register a tool whose user errors become ``[code] message``."""
+
     def tool(**kwargs: Any) -> Callable[[F], F]:
         def register(fn: F) -> F:
             mcp.tool(_user_errors(fn), **kwargs)
             return fn
 
         return register
+
+    return tool
+
+
+def _limit_text(d: _Deps) -> str:
+    top = d.settings.playlist_max
+    return (
+        "How many videos to take in one call; 0 = the server "
+        f"default ({d.playlists.effective_limit(0)}). Higher values than {top} "
+        f"are lowered to {top}."
+    )
+
+
+def _add_video_tools(mcp: FastMCP, d: _Deps) -> None:
+    """video_info and get_transcript."""
+    client, service, backend = d.client, d.service, d.backend
+    tool = _tool_registrar(mcp)
 
     @tool(
         description=_describe(
@@ -784,6 +848,13 @@ def build_server(
         finally:
             await reporter.flush()
         return _page(t, timestamps=timestamps, offset=offset, cached=cached is not None)
+
+
+def _add_playlist_tools(mcp: FastMCP, d: _Deps) -> None:
+    """playlist_info and transcribe_playlist."""
+    client, service, playlists, jobs = d.client, d.service, d.playlists, d.jobs
+    Limit = Annotated[int, Field(ge=0, description=_limit_text(d))]  # noqa: N806 - a type
+    tool = _tool_registrar(mcp)
 
     @tool(
         description=_describe(
@@ -865,6 +936,15 @@ def build_server(
             pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit, start))
             reporter = ProgressReporter(progress, ctx)
             return await playlists.run_async(pm, mode, lang, reporter, model, limit, start)
+
+
+def _add_job_tools(mcp: FastMCP, d: _Deps) -> None:
+    """start_job and job_status, for clients without Tasks."""
+    service, playlists, jobs, cache = d.service, d.playlists, d.jobs, d.cache
+    JobLimit = Annotated[  # noqa: N806 - a type
+        int, Field(ge=0, description=f"Only for kind='playlist'. {_limit_text(d)}")
+    ]
+    tool = _tool_registrar(mcp)
 
     @tool(
         description=(
@@ -969,6 +1049,12 @@ def build_server(
         result.transcript = _page(t, timestamps=timestamps, offset=offset, cached=True)
         return result
 
+
+def _add_note_tool(mcp: FastMCP, d: _Deps) -> None:
+    """export_note."""
+    settings, cache, http = d.settings, d.cache, d.http
+    tool = _tool_registrar(mcp)
+
     @tool(
         description=_describe(
             "Write one Markdown note from your summary and cached transcripts, when the user "
@@ -1064,40 +1150,48 @@ def build_server(
             transcript_uris=note.transcript_uris,
         )
 
-    if not http and settings.media_dirs:
 
-        @tool(
-            task=True,
-            description=_describe(
-                "Transcribe one audio or video file on this computer with Whisper; takes "
-                "minutes. Only files inside the media folders set on the server are accepted. "
-                "For YouTube links use get_transcript. Paginated: while has_more is true, call "
-                "again with the same path and offset=next_offset (cached, so cheap). "
-                "export_note cannot use the result: write such a note yourself."
-            ),
-            annotations=_annotations(
-                read_only=False, open_world=False, idempotent=True, title="Transcribe file"
-            ),
-        )
-        async def transcribe_file(
-            path: Annotated[
-                str, Field(max_length=4096, description="Absolute path of the media file")
-            ],
-            lang: Lang = "auto",
-            timestamps: Timestamps = False,
-            offset: Offset = 0,
-            model: ModelArg = None,
-            progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
-            ctx: Context | None = OptionalCurrentContext(),  # noqa: B008 - FastMCP dependency marker
-        ) -> TranscriptPage:
-            lang = lang.lower()
-            reporter = ProgressReporter(progress, ctx)
-            bridge = make_progress_bridge(reporter)
-            try:
-                t = await _await_transcript(lambda: service.start_file(path, lang, bridge, model))
-            finally:
-                await reporter.flush()
-            return _page(t, timestamps=timestamps, offset=offset, cached=False)
+def _add_file_tool(mcp: FastMCP, d: _Deps) -> None:
+    """transcribe_file (local stdio with media_dirs only)."""
+    service = d.service
+    tool = _tool_registrar(mcp)
+
+    @tool(
+        task=True,
+        description=_describe(
+            "Transcribe one audio or video file on this computer with Whisper; takes "
+            "minutes. Only files inside the media folders set on the server are accepted. "
+            "For YouTube links use get_transcript. Paginated: while has_more is true, call "
+            "again with the same path and offset=next_offset (cached, so cheap). "
+            "export_note cannot use the result: write such a note yourself."
+        ),
+        annotations=_annotations(
+            read_only=False, open_world=False, idempotent=True, title="Transcribe file"
+        ),
+    )
+    async def transcribe_file(
+        path: Annotated[str, Field(max_length=4096, description="Absolute path of the media file")],
+        lang: Lang = "auto",
+        timestamps: Timestamps = False,
+        offset: Offset = 0,
+        model: ModelArg = None,
+        progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
+        ctx: Context | None = OptionalCurrentContext(),  # noqa: B008 - FastMCP dependency marker
+    ) -> TranscriptPage:
+        lang = lang.lower()
+        reporter = ProgressReporter(progress, ctx)
+        bridge = make_progress_bridge(reporter)
+        try:
+            t = await _await_transcript(lambda: service.start_file(path, lang, bridge, model))
+        finally:
+            await reporter.flush()
+        return _page(t, timestamps=timestamps, offset=offset, cached=False)
+
+
+def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
+    """server_status and the transcript:// resource."""
+    settings, cache, service, backend = d.settings, d.cache, d.service, d.backend
+    tool = _tool_registrar(mcp)
 
     @tool(
         description=(
@@ -1127,9 +1221,6 @@ def build_server(
         description=_describe("Cached transcript of a video as Markdown text with timestamps."),
         mime_type="text/markdown",
     )(_user_errors(transcript_resource, error=ResourceError))
-
-    _add_skills(mcp)
-    return mcp
 
 
 def http_app(mcp: FastMCP, settings: Settings) -> HttpGuard:
