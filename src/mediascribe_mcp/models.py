@@ -147,3 +147,5 @@ class StatusResult(_Model):
     # Local paths: only over stdio (the user's own machine), None over HTTP.
     cache_dir: str | None = None
     notes_dir: str | None = None
+    # Folders transcribe_file may read from: only over stdio, empty over HTTP.
+    media_dirs: list[str] = Field(default_factory=list)
