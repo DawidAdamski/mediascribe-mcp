@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Progress in blocking calls: `get_transcript`, `transcribe_playlist` and
+  `transcribe_file` send MCP `notifications/progress` when the request carries a
+  `progressToken` (in clients without the Tasks extension). A
+  video reports its stages; a playlist reports finished videos out of `total`.
+  Updates from Whisper pool threads now run in the request's context, and the
+  result is returned only after the last update has been sent.
 - Playlist paging: `playlist_info`, `transcribe_playlist` and `start_job` take `start`
   (1-based position of the first video) and return `next_start`, so playlists longer than
   `MEDIASCRIBE_PLAYLIST_MAX` can be covered in several calls. `skipped` now counts only
