@@ -11,6 +11,7 @@ clients without Tasks; they use the same work queue and limits.
 """
 
 import asyncio
+import contextvars
 import functools
 import inspect
 import re
@@ -29,6 +30,8 @@ import yt_dlp.version
 from fastmcp import FastMCP
 from fastmcp.dependencies import Progress
 from fastmcp.exceptions import ResourceError, ToolError, ValidationError
+from fastmcp.server.context import Context
+from fastmcp.server.dependencies import OptionalCurrentContext
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.rate_limiting import SlidingWindowRateLimitingMiddleware
 from fastmcp.skills.provider import SkillsDirectoryProvider
@@ -184,17 +187,71 @@ class _Auto:
 AUTO = _Auto()
 
 
-def make_progress_bridge(progress: Progress) -> ProgressFn:
-    """A thread-safe ``ProgressFn`` forwarding messages to ``progress`` on this event loop."""
+class ProgressReporter:
+    """Progress of one tool call, sent the way the caller can receive it.
+
+    In a background task (Tasks extension) the message goes to the task status,
+    as before. In a plain blocking call it also goes out as an MCP
+    ``notifications/progress`` (FastMCP sends one only when the request carries
+    a ``progressToken``). The progress value of those notifications must
+    increase, so it is either the number of finished items (with ``total``) or
+    a step counter (without ``total``); one reporter uses one of the two.
+
+    Updates from worker threads (``make_progress_bridge``) are sent one at a
+    time in the order they were made; ``flush`` waits for them, so the tool can
+    return its result only after the last one, as the protocol requires.
+    """
+
+    def __init__(self, progress: Progress, ctx: Context | None) -> None:
+        self._progress = progress
+        self._ctx = None if ctx is None or ctx.is_background_task else ctx
+        self._step = 0
+        self._lock = asyncio.Lock()  # FIFO: notifications keep their order
+        self._pending: set[asyncio.Future[Any]] = set()
+
+    async def report(self, message: str, done: int | None = None, total: int | None = None) -> None:
+        # The value is fixed before the first await, so calls keep their order.
+        if done is None:
+            self._step += 1
+            value: float = self._step
+        else:
+            value = done
+        async with self._lock:
+            await self._progress.set_message(message)
+            if self._ctx is not None:
+                try:
+                    await self._ctx.report_progress(value, total, message)
+                except Exception as exc:  # progress must never fail the tool call
+                    logger.debug("progress notification failed: %s", type(exc).__name__)
+
+    def track(self, fut: "asyncio.Future[Any]") -> None:
+        self._pending.add(fut)
+        fut.add_done_callback(self._pending.discard)
+
+    async def flush(self) -> None:
+        """Wait until the updates already handed over have been sent."""
+        if self._pending:
+            await asyncio.gather(*self._pending, return_exceptions=True)
+
+
+def make_progress_bridge(progress: ProgressReporter) -> ProgressFn:
+    """A thread-safe ``ProgressFn`` forwarding messages to ``progress`` on this event loop.
+
+    The updates run in the request's context, captured here: a Whisper run calls
+    the bridge from a pool thread that does not carry it, and without it FastMCP
+    finds no ``progressToken`` and sends nothing.
+    """
     loop = asyncio.get_running_loop()
+    request_context = contextvars.copy_context()
 
     def report(message: str) -> None:
         def submit() -> None:
-            fut = asyncio.ensure_future(progress.set_message(message))
+            fut = asyncio.ensure_future(progress.report(message))
+            progress.track(fut)
             fut.add_done_callback(_ignore_result)
 
         try:
-            loop.call_soon_threadsafe(submit)
+            loop.call_soon_threadsafe(submit, context=request_context)
         except RuntimeError:  # loop closed: the caller has gone, drop the update
             pass
 
@@ -468,14 +525,14 @@ class _Playlists:
         pm: PlaylistMeta,
         mode: Mode,
         lang: str,
-        progress: Progress,
+        progress: ProgressReporter,
         model: str | None = None,
         limit: int = 0,
         start: int = 1,
     ) -> PlaylistIndex:
         items = self.pending(pm)
         for n, (item, entry) in enumerate(zip(items, pm.entries, strict=True), start=1):
-            await progress.set_message(f"{n}/{len(items)}: {entry.video_id}")
+            await progress.report(f"{n}/{len(items)}: {entry.video_id}", n - 1, len(items))
             item.status = "running"
             outcome: Transcript | Exception
             submit = functools.partial(
@@ -714,13 +771,18 @@ def build_server(
         offset: Offset = 0,
         model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
+        ctx: Context | None = OptionalCurrentContext(),  # noqa: B008 - FastMCP dependency marker
     ) -> TranscriptPage:
         ref = _video_item(url)
         lang = lang.lower()
         model = service.check_model(model)
         cached = await anyio.to_thread.run_sync(lambda: service.peek(ref, mode, lang, model))
-        bridge = make_progress_bridge(progress)
-        t = await _await_transcript(lambda: service.start(ref, mode, lang, bridge, model))
+        reporter = ProgressReporter(progress, ctx)
+        bridge = make_progress_bridge(reporter)
+        try:
+            t = await _await_transcript(lambda: service.start(ref, mode, lang, bridge, model))
+        finally:
+            await reporter.flush()
         return _page(t, timestamps=timestamps, offset=offset, cached=cached is not None)
 
     @tool(
@@ -793,6 +855,7 @@ def build_server(
         start: StartArg = 1,
         model: ModelArg = None,
         progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
+        ctx: Context | None = OptionalCurrentContext(),  # noqa: B008 - FastMCP dependency marker
     ) -> PlaylistIndex:
         ref = _playlist(url)
         lang = lang.lower()
@@ -800,7 +863,8 @@ def build_server(
         # Shares the max_active_jobs cap with start_job coordinators.
         with jobs.reserve():
             pm = await anyio.to_thread.run_sync(lambda: playlists.plan(ref, mode, limit, start))
-            return await playlists.run_async(pm, mode, lang, progress, model, limit, start)
+            reporter = ProgressReporter(progress, ctx)
+            return await playlists.run_async(pm, mode, lang, reporter, model, limit, start)
 
     @tool(
         description=(
@@ -1024,10 +1088,15 @@ def build_server(
             offset: Offset = 0,
             model: ModelArg = None,
             progress: Progress = Progress(),  # noqa: B008 - FastMCP dependency marker
+            ctx: Context | None = OptionalCurrentContext(),  # noqa: B008 - FastMCP dependency marker
         ) -> TranscriptPage:
             lang = lang.lower()
-            bridge = make_progress_bridge(progress)
-            t = await _await_transcript(lambda: service.start_file(path, lang, bridge, model))
+            reporter = ProgressReporter(progress, ctx)
+            bridge = make_progress_bridge(reporter)
+            try:
+                t = await _await_transcript(lambda: service.start_file(path, lang, bridge, model))
+            finally:
+                await reporter.flush()
             return _page(t, timestamps=timestamps, offset=offset, cached=False)
 
     @tool(
@@ -1114,6 +1183,7 @@ __all__ = [
     "http_app",
     "http_concurrency_limit",
     "leaf_queue_limit",
+    "ProgressReporter",
     "make_progress_bridge",
     "run",
 ]

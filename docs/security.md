@@ -206,8 +206,11 @@ without an account or API key:
   (`MEDIASCRIBE_WHISPER_TIMEOUT_MIN`) bounds the job.
 - **Language matching in the cache is exact.** A cached `en-us` transcript is
   not reused for a request with `lang="en"` (a new caption fetch happens).
-- **Progress in foreground calls.** Progress messages reach clients that run
-  long tools as background tasks; a plain blocking call gets no progress.
+- **Progress is per stage, not per minute.** A blocking call that carries a
+  `progressToken` gets `notifications/progress` for each stage (captions,
+  downloading audio, transcribing) and, for a playlist, for each video. Inside
+  one Whisper run there are no further updates, so a long run does not keep
+  resetting a client timeout that progress would reset.
 - **Shutdown ends running jobs.** Whisper always runs out of process (a worker
   subprocess for the `mlx` and `faster` backends; `remote` uses an `ffmpeg`
   subprocess for compression), as do `ffmpeg`/`ffprobe` for local files. On

@@ -17,7 +17,7 @@ from mediascribe_mcp import models, server
 from mediascribe_mcp.captions import Segment
 from mediascribe_mcp.config import Settings, load_settings
 from mediascribe_mcp.errors import NotAvailableError
-from mediascribe_mcp.server import build_server, make_progress_bridge
+from mediascribe_mcp.server import ProgressReporter, build_server, make_progress_bridge
 from mediascribe_mcp.store import Transcript, TranscriptStore
 from mediascribe_mcp.whisper import WhisperResult
 from mediascribe_mcp.youtube import CaptionResult, PlaylistEntry, PlaylistMeta, VideoMeta
@@ -761,12 +761,64 @@ async def test_progress_bridge() -> None:
             self.event.set()
 
     progress = FakeProgress()
-    bridge = make_progress_bridge(progress)  # type: ignore[arg-type]
+    bridge = make_progress_bridge(ProgressReporter(progress, None))  # type: ignore[arg-type]
     t = threading.Thread(target=bridge, args=("downloading audio",))
     t.start()
     t.join()
     await asyncio.wait_for(progress.event.wait(), 5)
     assert progress.messages == ["downloading audio"]
+
+
+class PlainClient(Client[Any]):
+    """A client without the Tasks extension (like Claude Code): tools run in the foreground."""
+
+    _auto_internal_extensions = False
+
+
+async def test_foreground_progress_notifications(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    yt.metas[VID] = meta(has_captions=False)
+    yt.captions[VID] = None
+    got: list[tuple[float, float | None, str | None]] = []
+
+    async def handler(progress: float, total: float | None, message: str | None) -> None:
+        got.append((progress, total, message))
+
+    async with PlainClient(make(tmp_path, yt, backend, store), progress_handler=handler) as c:
+        await c.call_tool("get_transcript", {"url": URL})
+    assert [m for _, _, m in got] == ["captions", "downloading audio", "transcribing"]
+    assert [p for p, _, _ in got] == [1, 2, 3]
+    assert all(t is None for _, t, _ in got)
+
+
+async def test_foreground_playlist_progress_counts_videos(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    yt.playlist_entries = [PlaylistEntry(vid(i), f"T{i}", 600) for i in range(3)]
+    got: list[tuple[float, float | None, str | None]] = []
+
+    async def handler(progress: float, total: float | None, message: str | None) -> None:
+        got.append((progress, total, message))
+
+    async with PlainClient(make(tmp_path, yt, backend, store), progress_handler=handler) as c:
+        await c.call_tool("transcribe_playlist", {"url": PL_URL})
+    assert got == [(n, 3, f"{n + 1}/3: {vid(n)}") for n in range(3)]
+
+
+async def test_failed_progress_notification_does_not_fail_the_call() -> None:
+    class FakeProgress:
+        async def set_message(self, message: str | None) -> None:
+            pass
+
+    class BrokenCtx:
+        is_background_task = False
+
+        async def report_progress(self, *args: Any) -> None:
+            raise ConnectionError("client gone")
+
+    reporter = ProgressReporter(FakeProgress(), BrokenCtx())  # type: ignore[arg-type]
+    await reporter.report("1/2: x", 0, 2)  # no exception
 
 
 async def test_whisper_runs_through_pool_from_task(

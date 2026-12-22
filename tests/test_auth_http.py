@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from test_server import FakeYT
 
 from mediascribe_mcp.auth import SingleTokenVerifier
 from mediascribe_mcp.config import load_settings
@@ -53,7 +54,9 @@ def body(resp: httpx.Response) -> dict[str, Any]:
 
 
 @asynccontextmanager
-async def serve(tmp_path: Path, **env: str) -> AsyncIterator[httpx.AsyncClient]:
+async def serve(
+    tmp_path: Path, yt: FakeYT | None = None, **env: str
+) -> AsyncIterator[httpx.AsyncClient]:
     # Entered inside each test: the app lifespan must start and stop in one task.
     base = {
         "MEDIASCRIBE_CACHE_DIR": str(tmp_path / "cache"),
@@ -63,7 +66,7 @@ async def serve(tmp_path: Path, **env: str) -> AsyncIterator[httpx.AsyncClient]:
     }
     base.update({f"MEDIASCRIBE_{k.upper()}": v for k, v in env.items()})
     settings = load_settings(env=base)
-    app = http_app(build_server(settings), settings)
+    app = http_app(build_server(settings, yt=yt), settings)  # type: ignore[arg-type]
     inner: Any = app.app
     async with inner.router.lifespan_context(inner):
         transport = httpx.ASGITransport(app=app)
@@ -102,6 +105,34 @@ async def test_valid_bearer_lists_tools(tmp_path: Path) -> None:
         assert r.status_code == 200
         names = {t["name"] for t in body(r)["result"]["tools"]}
         assert "get_transcript" in names and "transcribe_file" not in names
+
+
+def sse_messages(resp: httpx.Response) -> list[dict[str, Any]]:
+    return [json.loads(line[5:]) for line in resp.text.splitlines() if line.startswith("data:")]
+
+
+async def test_progress_notification_over_stateless_http(tmp_path: Path) -> None:
+    """A blocking tools/call with a progressToken gets notifications/progress on its
+    own SSE response stream, before the result (no session needed)."""
+    async with serve(tmp_path, yt=FakeYT()) as client:
+        h = headers(**{"Mcp-Protocol-Version": "2025-06-18"})
+        call = rpc(
+            "tools/call",
+            2,
+            {
+                "name": "get_transcript",
+                "arguments": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+                "_meta": {"progressToken": "p1"},
+            },
+        )
+        r = await client.post("/mcp", json=call, headers=h)
+        assert r.status_code == 200
+        msgs = sse_messages(r)
+        methods = [m.get("method") for m in msgs]
+        assert methods == ["notifications/progress", None], msgs
+        assert msgs[0]["params"]["progressToken"] == "p1"
+        assert msgs[0]["params"]["message"] == "captions"
+        assert msgs[1]["id"] == 2 and not msgs[1]["result"].get("isError")
 
 
 async def test_body_too_large_413(tmp_path: Path) -> None:
