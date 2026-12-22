@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `server_status` returns `media_dirs`, the folders `transcribe_file` may read from
+  (stdio only; empty over HTTP), and the `transcribe_file` description points to it, so
+  a model no longer has to guess where local files may be.
 - MCP 2026-07-28: reading `transcript://` for an invalid id or a transcript that is not
   cached answers `-32602` (Invalid Params, SEP-2164) instead of `-32603`; the message,
   e.g. `[not_cached] Fetch the transcript first with get_transcript`, is unchanged.

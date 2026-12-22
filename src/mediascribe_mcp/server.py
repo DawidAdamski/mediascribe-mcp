@@ -408,6 +408,7 @@ def build_status(
         cached_transcripts=cached_transcripts,
         cache_dir=str(settings.cache_dir) if stdio else None,
         notes_dir=str(settings.notes_dir) if stdio and settings.notes_dir else None,
+        media_dirs=[str(d) for d in settings.media_dirs] if stdio else [],
     )
 
 
@@ -1170,7 +1171,8 @@ def _add_file_tool(mcp: FastMCP, d: _Deps) -> None:
         task=True,
         description=_describe(
             "Transcribe one audio or video file on this computer with Whisper; takes "
-            "minutes. Only files inside the media folders set on the server are accepted. "
+            "minutes. Only files inside the media folders set on the server are accepted; "
+            "server_status lists them as media_dirs. "
             "For YouTube links use get_transcript. Paginated: while has_more is true, call "
             "again with the same path and offset=next_offset (cached, so cheap). "
             "export_note cannot use the result: write such a note yourself."
@@ -1207,7 +1209,8 @@ def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
         description=(
             "Settings and limits of this server: Whisper backend, the values allowed for the "
             "model argument (whisper_models, default first), duration and playlist limits, "
-            "whether notes are saved to a folder, cache size. Not needed before normal calls; "
+            "whether notes are saved to a folder, cache size and, over stdio, the local media "
+            "folders that may be transcribed (media_dirs). Not needed before normal calls; "
             "it does not test access to YouTube."
         ),
         annotations=_annotations(

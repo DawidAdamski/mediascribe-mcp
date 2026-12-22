@@ -764,6 +764,7 @@ async def test_status_http_hides_paths(
     raw = json.dumps(data)
     assert str(tmp_path) not in raw
     assert data["cache_dir"] is None and data["notes_dir"] is None
+    assert data["media_dirs"] == []
     assert "ffmpeg" in data and data["yt_dlp_version"]
     assert data["notes_enabled"] is True and data["whisper_backend"] == "fake"
     assert TOKEN not in raw
@@ -774,8 +775,40 @@ async def test_status_stdio_shows_paths(tmp_path: Path, yt: FakeYT, store: Trans
         data = (await c.call_tool("server_status")).structured_content
     assert data is not None
     assert data["cache_dir"] == str(tmp_path / "cache")
+    assert data["media_dirs"] == []
     assert data["whisper_backend"] is None
     assert "cannot be transcribed" in data["whisper_warning"]
+
+
+async def test_status_stdio_lists_media_dirs(
+    tmp_path: Path, yt: FakeYT, store: TranscriptStore
+) -> None:
+    """The model learns where transcribe_file may read from, instead of guessing paths."""
+    media = [tmp_path / "audio", tmp_path / "video"]
+    for d in media:
+        d.mkdir()
+    dirs = ":".join(str(d) for d in media)
+    async with Client(make(tmp_path, yt, None, store, media_dirs=dirs)) as c:
+        data = (await c.call_tool("server_status")).structured_content
+        tools = {t.name: t for t in await c.list_tools()}
+    assert data is not None
+    assert data["media_dirs"] == [str(d) for d in media]
+    assert "server_status" in (tools["transcribe_file"].description or "")
+
+
+async def test_status_http_hides_media_dirs(
+    tmp_path: Path, yt: FakeYT, backend: FakeBackend, store: TranscriptStore
+) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    mcp = make(
+        tmp_path, yt, backend, store, media_dirs=str(media), transport="http", auth_token=TOKEN
+    )
+    async with Client(mcp) as c:
+        data = (await c.call_tool("server_status")).structured_content
+    assert data is not None
+    assert data["media_dirs"] == []
+    assert str(media) not in json.dumps(data)
 
 
 async def test_progress_bridge() -> None:
