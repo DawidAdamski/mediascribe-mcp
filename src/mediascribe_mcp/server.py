@@ -829,8 +829,9 @@ def _add_video_tools(mcp: FastMCP, d: _Deps) -> None:
         task=True,
         description=_describe(
             "Get what is said in one YouTube video as text: the tool for summaries and "
-            "questions about its content. Captions take seconds; without captions Whisper "
-            "runs for minutes, so if a long call may time out use start_job instead. "
+            "questions about its content. Captions take seconds; Whisper takes minutes and "
+            "may outlast the client's timeout, so when video_info shows needs_whisper=true "
+            "use start_job instead. "
             "Paginated: while has_more is true, call again with offset=next_offset, otherwise "
             "you have only part of the text. The transcript is cached, so repeated calls are "
             "cheap. For several videos of a playlist call transcribe_playlist first."
@@ -920,8 +921,9 @@ def _add_playlist_tools(mcp: FastMCP, d: _Deps) -> None:
             "Fetch the transcripts of a YouTube playlist's videos into the server's cache, one "
             "by one. Returns an index with a status per video, not the text: then read each "
             "video with get_transcript. Use it before summarising or comparing a playlist; to "
-            "only list the videos use playlist_info. Blocks until all are done; if a long call "
-            "may time out use start_job. If next_start is not null, more videos are left: call "
+            "only list the videos use playlist_info. Blocks until all are done: for more than "
+            "10 videos, or with mode='whisper', use start_job instead. If next_start is not "
+            "null, more videos are left: call "
             "again with start=next_start. A failing video does not stop the rest. mode='auto' "
             "or 'whisper' is refused at once when the videos exceed the server's Whisper time "
             "budget."
@@ -962,9 +964,10 @@ def _add_job_tools(mcp: FastMCP, d: _Deps) -> None:  # noqa: C901 - counts the b
         description=(
             "Run the work of get_transcript (kind='transcript') or transcribe_playlist "
             "(kind='playlist') in the background and return a job_id at once; then poll "
-            "job_status for progress and the result. Use it when a blocking call may time out: "
-            "a video that needs Whisper, or a playlist with many videos. Not needed for one "
-            "video with captions: get_transcript answers in seconds. Every call starts a new "
+            "job_status for progress and the result. Use it where a blocking call may outlast "
+            "the client's timeout: a video for which video_info shows needs_whisper=true, a "
+            "playlist of more than 10 videos, or mode='whisper'. Not needed for one video with "
+            "captions: get_transcript answers in seconds. Every call starts a new "
             "job. Jobs are lost when the server restarts; finished transcripts stay cached."
         ),
         annotations=_annotations(

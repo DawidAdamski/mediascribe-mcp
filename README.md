@@ -102,6 +102,20 @@ VS Code and more) plus Unsloth Studio — are covered in [docs/harnesses.md](doc
 | `transcribe_file` | Local audio/video via Whisper (stdio, with `MEDIASCRIBE_MEDIA_DIRS` only) |
 | `server_status` | Version, Whisper backend and allowed models, limits, cache size |
 
+Names follow two patterns. Tools that do work are verb_noun (`get_transcript`,
+`transcribe_playlist`, `start_job`, `export_note`); read-only lookups are noun_info or
+noun_status (`video_info`, `playlist_info`, `job_status`, `server_status`).
+
+`get_transcript` and `start_job(kind="transcript")` give the same result. The first
+blocks; the second returns a `job_id` at once. Use `start_job` when `video_info` shows
+`needs_whisper: true`, for a playlist of more than 10 videos, or with `mode="whisper"`:
+Whisper takes minutes and may outlast the client's tool timeout. Clients with the Tasks
+extension run the blocking tools in the background anyway.
+
+The server works from links: it does not search YouTube. Agents do not manage the cache
+either; it trims itself by age, size and number of videos (`MEDIASCRIBE_CACHE_*` in
+[configuration](docs/configuration.md)).
+
 Tools that can run Whisper take an optional `model`, limited to the server's
 default model plus `MEDIASCRIBE_WHISPER_MODELS` (see
 [configuration](docs/configuration.md#per-request-whisper-models)).

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Tool descriptions give a concrete rule for `start_job` instead of "if a call may time
+  out": a video with `needs_whisper: true`, a playlist of more than 10 videos, or
+  `mode="whisper"`. The README explains the tool names and what the server leaves out.
 - The `-32602` error for `transcript://` (invalid id, or transcript not cached) carries
   `data.uri`, the URI that was read (SEP-2164), so a client that sent several reads can
   tell which one failed.
