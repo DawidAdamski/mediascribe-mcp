@@ -38,7 +38,8 @@ from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.rate_limiting import SlidingWindowRateLimitingMiddleware
 from fastmcp.skills.provider import SkillsDirectoryProvider
 from fastmcp_tasks import TasksExtension
-from mcp_types import ToolAnnotations
+from mcp.shared.exceptions import MCPError
+from mcp_types import INVALID_PARAMS, ToolAnnotations
 from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -289,7 +290,7 @@ def _user_errors(
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 return await fn(*args, **kwargs)
-            except (ToolError, ResourceError, ValidationError):
+            except (ToolError, ResourceError, ValidationError, MCPError):
                 raise
             except Exception as exc:
                 raise convert(exc) from None
@@ -300,7 +301,7 @@ def _user_errors(
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return fn(*args, **kwargs)
-        except (ToolError, ResourceError, ValidationError):
+        except (ToolError, ResourceError, ValidationError, MCPError):
             raise
         except Exception as exc:
             raise convert(exc) from None
@@ -1223,9 +1224,14 @@ def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
         )
 
     def transcript_resource(video_id: str) -> ResourceResult:
-        t = cache.best(check_id(video_id))
+        try:
+            t = cache.best(check_id(video_id))
+        except UserFacingError as exc:
+            raise _invalid_resource(exc, video_id) from None
         if t is None:
-            raise NotCachedError("Fetch the transcript first with get_transcript")
+            raise _invalid_resource(
+                NotCachedError("Fetch the transcript first with get_transcript"), video_id
+            )
         text = neutralize(t.timed_text, strict=True)
         # ttl_ms=0: the best cached transcript of a video can change (a new language,
         # a Whisper run), so a read is not reused.
@@ -1236,11 +1242,14 @@ def _add_status_and_resource(mcp: FastMCP, d: _Deps) -> None:
         name="transcript",
         description=_describe("Cached transcript of a video as Markdown text with timestamps."),
         mime_type="text/markdown",
-    )(
-        # SEP-2164: a bad id or an uncached transcript is invalid params (-32602);
-        # FastMCP keeps the message of a ValidationError, so the hint survives.
-        _user_errors(transcript_resource, error=ValidationError, internal_error=ResourceError)
-    )
+    )(_user_errors(transcript_resource, error=ValidationError, internal_error=ResourceError))
+
+
+def _invalid_resource(exc: UserFacingError, video_id: str) -> MCPError:
+    """SEP-2164: a bad id or an uncached transcript is invalid params (-32602), with
+    the URI in data. The message keeps the hint for the model."""
+    uri = f"transcript://{video_id}.md"
+    return MCPError(INVALID_PARAMS, f"[{exc.code}] {exc}", data={"uri": uri})
 
 
 def http_app(mcp: FastMCP, settings: Settings) -> HttpGuard:

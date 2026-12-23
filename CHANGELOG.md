@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The `-32602` error for `transcript://` (invalid id, or transcript not cached) carries
+  `data.uri`, the URI that was read (SEP-2164), so a client that sent several reads can
+  tell which one failed.
 - `server_status` returns `media_dirs`, the folders `transcribe_file` may read from
   (stdio only; empty over HTTP), and the `transcribe_file` description points to it, so
   a model no longer has to guess where local files may be.

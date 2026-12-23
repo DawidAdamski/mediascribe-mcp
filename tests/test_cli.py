@@ -93,14 +93,15 @@ def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
             "MEDIASCRIBE_LOG_LEVEL": "debug",
         }
     )
-    init = {
+    discover = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "initialize",
+        "method": "server/discover",
         "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1"},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
         },
     }
     proc = subprocess.Popen(
@@ -113,12 +114,13 @@ def test_stdio_nothing_on_stdout_before_protocol(tmp_path: Path) -> None:
     )
     try:
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write((json.dumps(init) + "\n").encode())
+        proc.stdin.write((json.dumps(discover) + "\n").encode())
         proc.stdin.flush()
         first = proc.stdout.readline()
         msg = json.loads(first)
         assert msg["jsonrpc"] == "2.0" and msg["id"] == 1
-        assert msg["result"]["serverInfo"]["name"] == "mediascribe"
+        server_info = msg["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]
+        assert server_info["name"] == "mediascribe"
     finally:
         proc.kill()
         proc.communicate(timeout=10)

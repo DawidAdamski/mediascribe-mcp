@@ -719,14 +719,16 @@ async def test_resource_rejects_bad_id(client: Client[Any], store: TranscriptSto
 
 async def test_resource_not_found_is_invalid_params(client: Client[Any]) -> None:
     """SEP-2164 (2026-07-28): a resource that does not exist is -32602, not -32002/-32603;
-    the message keeps the hint for the model."""
+    the message keeps the hint for the model and data names the URI."""
     with pytest.raises(MCPError) as exc:
         await client.read_resource(f"transcript://{VID}.md")
     assert exc.value.code == -32602
     assert exc.value.message.startswith("[not_cached] Fetch the transcript first")
+    assert exc.value.data == {"uri": f"transcript://{VID}.md"}
     with pytest.raises(MCPError) as exc:
         await client.read_resource("transcript://short.md")
     assert exc.value.code == -32602
+    assert exc.value.data == {"uri": "transcript://short.md"}
 
 
 async def test_cache_hints(client: Client[Any], store: TranscriptStore) -> None:
