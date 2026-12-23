@@ -73,7 +73,8 @@ name you gave the server).
 support the Tasks extension, with progress messages. In other clients the call
 blocks; if the client sends a `progressToken`, it gets MCP progress notifications
 for each stage and, for a playlist, `done/total` per video. A Whisper run can still
-hit the client's timeout. Use `start_job`
+hit the client's timeout. Use `start_job` for a video for which `video_info` shows
+`needs_whisper: true`, a playlist of more than 10 videos, or `mode="whisper"`
 (`kind="transcript"` or `"playlist"`), then poll `job_status` with the returned
 `job_id`; when the job is done `job_status` returns the first page of the
 transcript (follow `next_offset`) or the playlist index. Job state lives in
